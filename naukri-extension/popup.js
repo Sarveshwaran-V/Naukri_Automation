@@ -635,9 +635,12 @@ document.addEventListener('DOMContentLoaded', async () => {
       let skipCount = 0;
 
       evaluations.forEach(ev => {
+        const score = parseInt(ev.matchPercentage, 10) || 0;
         const rec = (ev.recommendation || '').toUpperCase();
-        if (rec.includes('WORTH') || rec.includes('OPEN')) worthCount++;
-        else if (rec.includes('SKIP') || rec.includes('REJECT')) skipCount++;
+        const isNeg = rec.includes('SKIP') || rec.includes('REJECT') || rec.includes('NOT') || rec.includes('DO NOT') || score < 50;
+        const isPos = (rec.includes('WORTH') || rec.includes('OPEN') || rec.includes('STRONG') || rec.includes('FIT')) && !isNeg && score >= 70;
+        if (isPos) worthCount++;
+        else if (isNeg) skipCount++;
         else maybeCount++;
       });
 

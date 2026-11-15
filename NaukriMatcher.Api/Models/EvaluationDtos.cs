@@ -100,5 +100,6 @@ public record TechUsageAudit(
     string Technology,
     bool ActuallyUsedInCareer,
     string CareerEvidence,
-    string DepthLevel // "Primary / Production", "Secondary / Ancillary", "Keyword Stuffed / Not Evident"
+    string DepthLevel, // "Primary / Production", "Secondary / Ancillary", "Keyword Stuffed / Not Evident"
+    bool IsMandatory = false
 );

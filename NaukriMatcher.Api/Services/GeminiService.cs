@@ -426,9 +426,9 @@ public class GeminiService : IGeminiService
                - If an explicit notice period is given, evaluate against MaxNoticePeriodDays.
 
             10. Final Verdict Recommendation (Must be one of):
-                - "WORTH GOING FORWARD": Strong evidence of authentic hands-on usage of all mandatory skills, within acceptable notice period, solid impact.
-                - "BORDERLINE / INTERVIEW WITH CAUTION": Partial hands-on depth in mandatory skills, or border notice period, or missing 1 mandatory skill in actual projects.
-                - "DO NOT PROCEED": Core mandatory tech is keyword stuffed without real project evidence, or knockout violation.
+                - "WORTH GOING FORWARD": Strong evidence of authentic hands-on usage of all mandatory skills, within acceptable notice period, solid impact. Overall suitability score MUST be 70% or higher.
+                - "BORDERLINE / INTERVIEW WITH CAUTION": Partial hands-on depth in mandatory skills, or border notice period, or missing 1 mandatory skill in actual projects. Score is typically 50-69%.
+                - "DO NOT PROCEED": Core mandatory tech is keyword stuffed without real project evidence, knockout violation, or overall suitability score is below 50%. Score MUST be < 50%.
 
             11. Targeted HR Interview Questions & Answers (EXACTLY 5 Questions):
                 Generate exactly 5 tailored interview questions based directly on the candidate's actual projects, claims, and technologies from their resume.
@@ -640,6 +640,20 @@ public class GeminiService : IGeminiService
         int score = root.TryGetProperty("overallSuitabilityScore", out var sProp) ? (sProp.GetInt32()) : 65;
         string rec = root.TryGetProperty("recommendation", out var recProp) ? (recProp.GetString() ?? "BORDERLINE / INTERVIEW WITH CAUTION") : "BORDERLINE / INTERVIEW WITH CAUTION";
 
+        // Enforce strict score & recommendation consistency: low scores (<50) must NEVER be Worth/Strong Fit
+        if (score < 50 || rec.Contains("DO NOT", StringComparison.OrdinalIgnoreCase) || rec.Contains("REJECT", StringComparison.OrdinalIgnoreCase))
+        {
+            rec = "DO NOT PROCEED";
+        }
+        else if (score >= 70 && !rec.Contains("BORDERLINE", StringComparison.OrdinalIgnoreCase) && !rec.Contains("CAUTION", StringComparison.OrdinalIgnoreCase))
+        {
+            rec = "WORTH GOING FORWARD";
+        }
+        else
+        {
+            rec = "BORDERLINE / INTERVIEW WITH CAUTION";
+        }
+
         // Extract critical factor fields
         string? noticeCat = root.TryGetProperty("noticePeriodCategory", out var ncProp) ? ncProp.GetString() : null;
         string? relieved  = root.TryGetProperty("relievedDate", out var rdProp) ? rdProp.GetString() : null;
@@ -672,6 +686,10 @@ public class GeminiService : IGeminiService
         string? compRelReason = root.TryGetProperty("companyRelevanceReason", out var crr) ? crr.GetString() : null;
         string? targetDomain  = root.TryGetProperty("targetCompanyDomain", out var tcd) ? tcd.GetString() : null;
 
+        var mandatorySet = new HashSet<string>(
+            jobDescription.MandatorySkills ?? (IEnumerable<string>)Array.Empty<string>(),
+            StringComparer.OrdinalIgnoreCase);
+
         var techAudits = new List<TechUsageAudit>();
         if (root.TryGetProperty("techAudits", out var techArray) && techArray.ValueKind == JsonValueKind.Array)
         {
@@ -683,10 +701,36 @@ public class GeminiService : IGeminiService
                 string depth = t.TryGetProperty("depthLevel", out var dp) ? (dp.GetString() ?? "Assessed") : "Assessed";
                 if (!string.IsNullOrWhiteSpace(tech))
                 {
-                    techAudits.Add(new TechUsageAudit(tech, used, ev, depth));
+                    bool isMandatory = mandatorySet.Contains(tech) ||
+                        mandatorySet.Any(m => tech.Contains(m, StringComparison.OrdinalIgnoreCase) || m.Contains(tech, StringComparison.OrdinalIgnoreCase));
+                    techAudits.Add(new TechUsageAudit(tech, used, ev, depth, isMandatory));
                 }
             }
         }
+
+        // Ensure any mandatory skill defined in JD is represented in techAudits
+        foreach (var mSkill in mandatorySet)
+        {
+            if (!techAudits.Any(t => t.Technology.Equals(mSkill, StringComparison.OrdinalIgnoreCase) ||
+                                     t.Technology.Contains(mSkill, StringComparison.OrdinalIgnoreCase) ||
+                                     mSkill.Contains(t.Technology, StringComparison.OrdinalIgnoreCase)))
+            {
+                techAudits.Add(new TechUsageAudit(
+                    mSkill,
+                    false,
+                    "Mandatory skill not substantiated in candidate projects or profile experience.",
+                    "Not Evident",
+                    true
+                ));
+            }
+        }
+
+        // Sort so mandatory skills are highlighted first, then verified skills
+        techAudits = techAudits
+            .OrderByDescending(t => t.IsMandatory)
+            .ThenByDescending(t => t.ActuallyUsedInCareer)
+            .ThenBy(t => t.Technology)
+            .ToList();
 
         string summary = root.TryGetProperty("executiveSummary", out var sumProp) ? (sumProp.GetString() ?? "Candidate profile analyzed against target role.") : "Candidate profile analyzed against target role.";
         summary = FormatExecutiveSummaryHtml(
@@ -1420,43 +1464,7 @@ public class GeminiService : IGeminiService
                 """);
         }
 
-        // ── Card 5: Mandatory Skills Evaluation ─────────────────────────────────────
-        if (techAudits != null && techAudits.Count > 0)
-        {
-            var mandatorySet = new HashSet<string>(
-                mandatorySkills ?? Array.Empty<string>(),
-                StringComparer.OrdinalIgnoreCase);
-
-            var skillsToShow = mandatorySet.Count > 0
-                ? techAudits.Where(t => mandatorySet.Contains(t.Technology)).ToList()
-                : techAudits.ToList();
-
-            if (skillsToShow.Count > 0)
-            {
-                sb.Append("<div style=\"margin-bottom: 8px;\">");
-                sb.Append("<div style=\"font-size: 11px; font-weight: 700; color: #475569; letter-spacing: 0.04em; text-transform: uppercase; margin-bottom: 6px;\">MANDATORY SKILLS BREAKDOWN</div>");
-
-                foreach (var audit in skillsToShow)
-                {
-                    string borderColor = audit.ActuallyUsedInCareer ? "#10b981" : "#ef4444";
-                    string bgColor     = audit.ActuallyUsedInCareer ? "#f0fdf4" : "#fff1f2";
-                    string verdict     = audit.ActuallyUsedInCareer ? "Verified" : "Missing / Stuffed";
-                    string verdictColor= audit.ActuallyUsedInCareer ? "#15803d" : "#dc2626";
-
-                    sb.Append($"""
-                        <div style="border-left: 3px solid {borderColor}; background: {bgColor}; padding: 6px 10px; margin-bottom: 4px; border-radius: 0 4px 4px 0;">
-                          <span style="font-weight: 600; font-size: 12px; color: #1e293b;">{audit.Technology}</span>
-                          <span style="font-size: 11px; font-weight: 600; color: {verdictColor}; margin-left: 6px;">[{verdict}]</span>
-                          <span style="font-size: 11px; color: #6b7280; margin-left: 4px;">— {audit.CareerEvidence}</span>
-                        </div>
-                        """);
-                }
-
-                sb.Append("</div>");
-            }
-        }
-
-        // ── Card 6: Overall Assessment (executive narrative) ─────────────────────────
+        // ── Card 5: Overall Assessment (executive narrative) ─────────────────────────
         if (!string.IsNullOrWhiteSpace(rawSummary))
         {
             var trimmed = rawSummary.Trim();

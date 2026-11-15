@@ -344,12 +344,15 @@
     let themeClass = 'badge-review';
     let statusLabel = 'Review';
 
-    if (recommendation.includes('WORTH') || recommendation.includes('OPEN')) {
-      themeClass = 'badge-fit';
-      statusLabel = 'Strong Fit';
-    } else if (recommendation.includes('SKIP') || recommendation.includes('REJECT')) {
+    const isNegCard = recommendation.includes('SKIP') || recommendation.includes('REJECT') || recommendation.includes('NOT') || recommendation.includes('DO NOT') || score < 50;
+    const isPosCard = (recommendation.includes('WORTH') || recommendation.includes('OPEN') || recommendation.includes('STRONG') || recommendation.includes('FIT')) && !isNegCard && score >= 70;
+
+    if (isNegCard) {
       themeClass = 'badge-pass';
       statusLabel = 'Not a Fit';
+    } else if (isPosCard) {
+      themeClass = 'badge-fit';
+      statusLabel = 'Strong Fit';
     }
 
     const candidateLocation = card.getAttribute('data-candidate-location') ||
@@ -951,12 +954,20 @@
 
     let recClass = 'rec-caution';
     let recLabel = 'Review with Caution';
-    if (rec.includes('WORTH') || rec.includes('PROCEED')) {
-      recClass = 'rec-proceed';
-      recLabel = 'Strong Fit';
-    } else if (rec.includes('NOT') || rec.includes('REJECT') || rec.includes('DO NOT')) {
+
+    // Strictly enforce negative keywords and low score protection (< 50% can NEVER be Strong Fit)
+    const isNegativeVerdict = rec.includes('DO NOT') || rec.includes('NOT') || rec.includes('REJECT') || rec.includes('SKIP') || rec.includes('PASS') || score < 50;
+    const isPositiveVerdict = (rec.includes('WORTH') || rec.includes('PROCEED') || rec.includes('STRONG') || rec.includes('FIT')) && !isNegativeVerdict && score >= 70;
+
+    if (isNegativeVerdict) {
       recClass = 'rec-reject';
       recLabel = 'Not a Fit';
+    } else if (isPositiveVerdict) {
+      recClass = 'rec-proceed';
+      recLabel = 'Strong Fit';
+    } else {
+      recClass = 'rec-caution';
+      recLabel = 'Review with Caution';
     }
 
     const hasResume = hasAttachedResumeOnPage();
@@ -968,23 +979,59 @@
       ? `<span style="background:#f1f5f9;color:#334155;border:1px solid #cbd5e1;padding:4px 10px;border-radius:6px;font-size:13px;font-weight:600;">${candidateProfile.currentLocation}</span>`
       : '';
 
-    // Technology Career Authenticity items
-    let techRowsHtml = '';
-    (audit.techAudits || []).forEach(tech => {
-      const isVerified = tech.actuallyUsedInCareer;
-      const badgeClass = isVerified ? 'tech-verified' : 'tech-stuffed';
-      const badgeText = isVerified ? '✓ Verified in Projects' : 'Mentioned in Tags Only';
+    // Technology Career Authenticity & Skill Verification (Single Catchy Breakdown)
+    const techList = audit.techAudits || [];
+    const verifiedCount = techList.filter(t => t.actuallyUsedInCareer).length;
+    const totalCount = techList.length;
+    const missingCount = totalCount - verifiedCount;
 
-      techRowsHtml += `
-        <div class="naukri-ai-tech-item">
-          <div class="naukri-ai-tech-header">
-            <span class="naukri-ai-tech-name">${tech.technology}</span>
-            <span class="naukri-ai-tech-badge ${badgeClass}">${badgeText} (${tech.depthLevel || 'Assessed'})</span>
+    let techRowsHtml = '';
+    if (techList.length > 0) {
+      techList.forEach(tech => {
+        const isVerified = !!tech.actuallyUsedInCareer;
+        const isMandatory = !!tech.isMandatory;
+
+        const cardClass = isVerified ? 'tech-card-verified' : 'tech-card-missing';
+        const statusIcon = isVerified ? '✓' : '✕';
+        const iconClass = isVerified ? 'icon-verified' : 'icon-missing';
+        const statusBadgeClass = isVerified ? 'tech-badge-verified' : 'tech-badge-missing';
+        const statusLabel = isVerified ? 'Verified in Production' : 'Missing / Stuffed';
+
+        const mandatoryBadge = isMandatory 
+          ? `<span class="tech-badge-mandatory">Mandatory</span>` 
+          : '';
+
+        const depthBadge = tech.depthLevel 
+          ? `<span class="tech-badge-depth">${tech.depthLevel}</span>` 
+          : '';
+
+        const evidence = tech.careerEvidence || (isVerified 
+          ? 'Substantiated in candidate project descriptions and hands-on career experience.' 
+          : 'No verified production evidence found in candidate profile projects.');
+
+        techRowsHtml += `
+          <div class="naukri-ai-tech-card ${cardClass}">
+            <div class="naukri-ai-tech-card-top">
+              <div class="naukri-ai-tech-title-group">
+                <span class="naukri-ai-tech-icon ${iconClass}">${statusIcon}</span>
+                <span class="naukri-ai-tech-title">${tech.technology}</span>
+                ${mandatoryBadge}
+              </div>
+              <div class="naukri-ai-tech-badges-group">
+                ${depthBadge}
+                <span class="naukri-ai-tech-status-badge ${statusBadgeClass}">${statusLabel}</span>
+              </div>
+            </div>
+            <div class="naukri-ai-tech-evidence-wrap">
+              <span class="naukri-ai-evidence-label">Career Evidence:</span>
+              <span class="naukri-ai-evidence-text">${evidence}</span>
+            </div>
           </div>
-          <div class="naukri-ai-tech-evidence">${tech.careerEvidence || 'No direct project evidence provided.'}</div>
-        </div>
-      `;
-    });
+        `;
+      });
+    } else {
+      techRowsHtml = '<div class="naukri-ai-tech-empty">No individual technologies mapped for this role.</div>';
+    }
 
     let strengthsHtml = (audit.strengths || []).map(s => `<li>${s}</li>`).join('') || '<li>Standard technical profile.</li>';
     let redFlagsHtml = (audit.redFlags || []).map(r => `<li>${r}</li>`).join('') || '<li>No major concerns identified.</li>';
@@ -1060,15 +1107,21 @@
         </div>
 
         <div class="naukri-ai-modal-body">
-          <!-- Executive Assessment (includes Notice, Company Relevance, Skills breakdown rendered by backend) -->
+          <!-- Executive Assessment (Notice, Relevance, Hands-On, Career Stability, Concise Narrative) -->
           <div>
             <div class="naukri-ai-section-title">Executive Assessment</div>
             <div class="naukri-ai-exec-summary">${audit.executiveSummary || 'Profile evaluated against target job.'}</div>
           </div>
 
-          <!-- Technology Verification -->
+          <!-- Single Catchy Skill Breakdown -->
           <div>
-            <div class="naukri-ai-section-title">Technology & Skill Verification</div>
+            <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px;">
+              <div class="naukri-ai-section-title" style="margin-bottom: 0;">Technology &amp; Skill Verification</div>
+              <div style="display: flex; align-items: center; gap: 6px;">
+                <span class="tech-summary-pill-green">✓ ${verifiedCount} Verified</span>
+                ${missingCount > 0 ? `<span class="tech-summary-pill-red">✕ ${missingCount} Gaps</span>` : ''}
+              </div>
+            </div>
             <div class="naukri-ai-tech-grid">${techRowsHtml}</div>
           </div>
 
