@@ -54,24 +54,37 @@ Each card gets a visual badge injected with the score, verdict, and 1-2 sentence
 **What it does:** Performs a comprehensive, resume-level analysis on an **opened candidate profile page**. This goes far beyond a simple skill match — it audits whether the candidate actually **used** claimed technologies in real projects.
 
 **Audit dimensions:**
-1. **Technology Authenticity** — For each mandatory skill, Gemini checks the employment history to determine:
+1. **Technology Authenticity** — For each mandatory skill and candidate-claimed tech, Gemini checks employment history to determine:
    - `Primary / Production` — core tool used in actual projects
-   - `Secondary / Ancillary` — used occasionally
+   - `Secondary / Ancillary` — used occasionally / secondary tool
    - `Keyword Stuffed / Not Evident` — listed in tags but no project evidence
-2. **Career continuity** — tenure stability, progression, gaps
-3. **Notice period knockout** — same as card evaluation
-4. **Executive summary** — 2-3 sentence assessment
-5. **Strengths & Red Flags** — bullet-pointed lists
-6. **Targeted interview questions** — 2-3 tough probing questions for weak spots
+2. **Notice Period Categorization** — Extracted into Naukri standard categories:
+   - `Immediate Joiner` (0 days)
+   - `Serving Notice Period` (calculates exact remaining days: LWD − Today)
+   - `15 Days`, `1 Month`, `2 Months`, `3 Months`, `3 Months and More`, or `Notice Not Specified`
+3. **Company & Domain Relevance** — Calculates domain peer alignment percentage (0–100%) against `TargetCompany` with strategic rationale.
+4. **Current Role Hands-On Tech** — Identifies active daily production technologies at current employer.
+5. **Career Stability & Switch Count** — Analyzes total company transitions (`High Stability` for ≤ 2 switches, `Caution` for ≥ 5).
+6. **Executive Assessment Narrative** — 2–3 concise lines with verified skills highlighted in green (`#dcfce7`) and missing/unsubstantiated skills highlighted in red (`#fee2e2`).
+7. **Strengths & Red Flags** — Dual-grid bullet points for quick recruiter triage.
+8. **Targeted HR Interview Questions** — Exactly 5 tailored interview questions (2 Fundamental, 3 Advanced) with plain-English expected answers and buzzword chips for non-technical screeners.
 
-**Verdict categories:**
-| Verdict | Meaning |
-|---|---|
-| `WORTH GOING FORWARD` | Authentic hands-on usage, acceptable notice, strong impact |
-| `BORDERLINE / INTERVIEW WITH CAUTION` | Partial depth, border notice, or 1 missing skill |
-| `DO NOT PROCEED` | Core tech is keyword-stuffed, or severe knockout violation |
+**Verdict & Score Gating Categories:**
+| Verdict | Frontend Label | Score Threshold | Meaning |
+|---|---|---|---|
+| `WORTH GOING FORWARD` | **Strong Fit** (Green badge) | **≥ 70%** | Authentic hands-on usage of mandatory skills, within notice limits, high relevance |
+| `BORDERLINE / INTERVIEW WITH CAUTION` | **Review with Caution** (Amber badge) | **50–69%** | Partial hands-on depth, 1 mandatory skill gap, or borderline notice period |
+| `DO NOT PROCEED` | **Not a Fit** (Red badge) | **< 50%** (or knockout) | Mandatory tech is keyword-stuffed, knockout violation, or score below 50% |
 
-Results are shown in a **full-page modal overlay** with sections for executive assessment, tech audit grid, strengths/red flags, and interview questions. Includes a **Copy to Clipboard** button.
+> [!IMPORTANT]
+> **Strict Score Gating:** A candidate with a low score (e.g., 42%) is strictly locked to **"Not a Fit"** (`DO NOT PROCEED`). Negative keywords (`DO NOT`, `REJECT`, `SKIP`, `NOT`, `PASS`) are evaluated first to prevent false-positive "Strong Fit" badges.
+
+Results are presented in a **full-page modal overlay** with sections for:
+- Header: Suitability Score %, Candidate Name, Location, Attached CV Verified badge, and Verdict badge
+- Executive Assessment: Notice card, Company Domain card, Current Hands-on card, Career Stability card, and Overall Narrative
+- Technology & Skill Verification: Single catchy dashboard with live counters, emerald/rose left borders, mandatory tags, and project quotes
+- Strengths & Areas of Concern (Dual Grid)
+- Recommended Screening Questions (Collapsible accordion)
 
 ---
 
@@ -133,6 +146,62 @@ Two HTML mock pages are included for testing without a live Naukri recruiter acc
 
 ---
 
+### Feature 8: Notice Period Categorization & Serving Days Left Analysis
+
+**What it does:** Automatically standardizes candidate availability into Naukri's exact corporate notice buckets, eliminating manual date math:
+1. **Immediate Joiner (0 Days):** Highlighted with a green badge (`#16a34a`); flags candidates ready to join immediately without notice.
+2. **Serving Notice Period (Days Left Calculated):** If the candidate has resigned, calculates the exact days remaining until their Last Working Day (`LWD − Today`) and renders an explicit pill (e.g., `Serving Notice (18 Days Left)`).
+3. **Naukri Standard Buckets:** `15 Days Notice Period`, `1 Month Notice Period` (30 days), `2 Months Notice Period` (60 days), `3 Months Notice Period` (90 days), and `3 Months or More Notice Period` (> 90 days).
+4. **Recruiter Impact Rationale:** Accompanies each bucket with clear recruiter guidance (e.g., buyout necessity, fast turnaround, or offer-drop risk).
+
+---
+
+### Feature 9: Strict Verdict Consistency & Score Gating (42% Score Bug Fix)
+
+**What it does:** Enforces rigid bidirectional alignment between the candidate's numeric suitability score and the rendered verdict:
+- **Root Cause Resolved:** Previously, `"DO NOT PROCEED"` contained the substring `"PROCEED"`, which was evaluated first and caused low-scoring candidates (e.g., 42%) to display false-positive `"Strong Fit"` badges.
+- **Negative-First Keyword Check:** Checks `DO NOT`, `REJECT`, `SKIP`, `NOT`, and `PASS` before any positive keyword.
+- **Hard Score Floor:** Any candidate with a score `< 50%` is strictly clamped to **"Not a Fit"** (`rec-reject` / `DO NOT PROCEED`).
+- **High Score Gating:** Only candidates scoring `≥ 70%` with clean positive recommendations can receive the **"Strong Fit"** badge.
+- **Dual Enforcement:** Enforced both in the .NET backend (`GeminiService.cs`) and client-side (`content.js` and `popup.js`).
+
+---
+
+### Feature 10: Single Unified Catchy Skill Verification Dashboard
+
+**What it does:** Replaces redundant, cluttering skill displays with a single, high-impact **Technology & Skill Verification Dashboard**:
+1. **Deduplicated Executive Summary:** Removed the old duplicate Card 5 from inside the Executive Summary HTML. The Executive Assessment now stays focused on Notice, Company Domain Relevance, Current Hands-On Tech, Stability, and the concise narrative with inline green (`#dcfce7`) and red (`#fee2e2`) highlighted skill pills.
+2. **Modern Skill Dashboard:**
+   - **Header Live Counters:** Displays live status badges: `<span class="tech-summary-pill-green">✓ X Verified</span>` and `<span class="tech-summary-pill-red">✕ Y Gaps</span>`.
+   - **Card Accents:** Emerald green left border (`4px solid #10b981`) for verified skills; rose red left border (`4px solid #ef4444`) for missing or keyword-stuffed skills.
+   - **Mandatory Skill Tagging:** Mandatory skills are tagged with a purple `MANDATORY` badge (`#ede9fe`) and automatically prioritized at the top of the list.
+   - **Depth Badges:** Displays skill depth: `Primary / Production`, `Secondary / Ancillary`, or `Not Evident`.
+   - **Career Evidence Quotes:** Displays extracted project proof from the candidate's actual employment descriptions.
+
+---
+
+### Feature 11: Non-Technical HR Screening Questions (Accordion)
+
+**What it does:** Generates exactly 5 targeted interview questions tailored to the candidate's real project claims:
+- **Collapsed by Default:** Stored in a collapsible `<details>` accordion so the deep audit modal remains clean.
+- **Difficulty Balance:** Strictly 2 Fundamental (Simple) and 3 Advanced questions.
+- **Non-Technical Language:** Expected answers are written in clear, plain English (2–3 sentences) so HR screeners without an engineering background can easily evaluate answers.
+- **Expected Keyword Chips:** Provides 3–5 specific buzzwords to listen for during the call.
+
+---
+
+### Feature 12: Viewport-Independent Resume Extraction & Attached CV Verification
+
+**What it does:** Allows the content script to extract complete resume information even if detailed sections, lazy-loaded accordions, or PDF viewers are currently offscreen or hidden in scrollable side panels. Detects attached PDF/DOCX resumes and stamps a prominent `✓ Attached CV Verified` badge in the modal header.
+
+---
+
+### Feature 13: `cAnbIdate` Brand Decoupling & Multi-Platform Support
+
+**What it does:** Completely decouples the product from Naukri trademark infringement risks by branding as **`cAnbIdate`**. Includes architectural plumbing (`/api/evaluate/linkedin-recruiter`) to support candidate evaluations across LinkedIn Recruiter, Indeed, and corporate ATS platforms.
+
+---
+
 ## 🔄 Complete Workflow — Step by Step
 
 ### Workflow A: Search Page Card Evaluation
@@ -189,7 +258,7 @@ sequenceDiagram
     API->>API: 10. Parse ProfileAnalysisResult
     API-->>B: 11. Audit response
     B-->>C: 12. Forward response
-    C->>C: 13. Renders rich modal:<br/>- Score & verdict header<br/>- Executive summary<br/>- Tech authenticity grid<br/>  (verified vs keyword-stuffed)<br/>- Strengths & red flags<br/>- Interview questions<br/>- Copy to clipboard button
+    C->>C: 13. Renders rich modal:<br/>- Score % & strict verdict header<br/>- Executive assessment (Notice, Domain<br/>  Relevance, Hands-on, Stability, Narrative)<br/>- Single catchy Tech & Skill verification<br/>  dashboard (emerald/rose borders, mandatory<br/>  tags, live counters, project quotes)<br/>- Strengths & red flags dual-grid<br/>- Collapsible HR screening questions (5 Qs)<br/>- Copy to clipboard button
 ```
 
 ---
