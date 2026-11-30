@@ -1,37 +1,46 @@
 /**
- * Naukri Candidate Matcher - Popup Script
+ * cAnbIdate - Popup Script
+ * Multi-Profile Manager & Role Requirements Configuration
  */
 
 document.addEventListener('DOMContentLoaded', async () => {
+  // Settings elements
   const apiUrlInput = document.getElementById('apiUrl');
   const geminiApiKeyInput = document.getElementById('geminiApiKey');
   const toggleHttpBtn = document.getElementById('toggleHttpBtn');
   const toggleSettingsBtn = document.getElementById('toggleSettingsBtn');
   const closeSettingsBtn = document.getElementById('closeSettingsBtn');
   const settingsPanel = document.getElementById('settingsPanel');
+
+  // Profile manager elements
+  const profilePillsList = document.getElementById('profilePillsList');
+  const profileSelect = document.getElementById('profileSelect');
+  const newProfileBtn = document.getElementById('newProfileBtn');
+  const deleteProfileBtn = document.getElementById('deleteProfileBtn');
+  const newProfileCard = document.getElementById('newProfileCard');
+  const newProfileNameInput = document.getElementById('newProfileNameInput');
+  const confirmNewProfileBtn = document.getElementById('confirmNewProfileBtn');
+  const cancelNewProfileBtn = document.getElementById('cancelNewProfileBtn');
+  const dismissNewProfileBtn = document.getElementById('dismissNewProfileBtn');
+
+  // Collapsible profile details container
+  const profileDetailsContainer = document.getElementById('profileDetailsContainer');
+  const activeProfileHeading = document.getElementById('activeProfileHeading');
+  const collapseProfileDetailsBtn = document.getElementById('collapseProfileDetailsBtn');
+
+  // Form inputs
   const jobTitleInput = document.getElementById('jobTitle');
+  const maxNoticePeriodInput = document.getElementById('maxNoticePeriod');
   const targetLocationInput = document.getElementById('targetLocation');
   const targetCompanyInput = document.getElementById('targetCompany');
   const mandatorySkillsInput = document.getElementById('mandatorySkills');
   const preferredSkillsInput = document.getElementById('preferredSkills');
-  const searchStringsInput = document.getElementById('searchStrings');
-  const copyStringBtn = document.getElementById('copyStringBtn');
-  const generateStringBtn = document.getElementById('generateStringBtn');
-  const regenerateStringBtn = document.getElementById('regenerateStringBtn');
-  const maxNoticePeriodInput = document.getElementById('maxNoticePeriod');
   const jobDescriptionInput = document.getElementById('jobDescription');
-
-  const deepAuditBtn = document.getElementById('deepAuditBtn');
-  const linkedInAuditBtn = document.getElementById('linkedInAuditBtn');
-  const evaluateBtn = document.getElementById('evaluateBtn');
-
   const statusAlert = document.getElementById('statusAlert');
   const pageStatus = document.getElementById('page-status') || document.getElementById('pageStatus');
-  const resumeTick = document.getElementById('resumeTick');
-  const resultsPanel = document.getElementById('resultsPanel');
-  const countWorth = document.getElementById('countWorth');
-  const countMaybe = document.getElementById('countMaybe');
-  const countSkip = document.getElementById('countSkip');
+
+  let profiles = [];
+  let activeProfileId = '';
 
   // 1. Settings Drawer Toggle
   if (toggleSettingsBtn && settingsPanel) {
@@ -46,269 +55,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     });
   }
 
-  // 2. Boolean Search String Generator (Optimal Recruiter Sourcing Logic)
-  function buildOptimalBooleanString(title, mandatorySkillsStr, preferredSkillsStr) {
-    const andClauses = [];
-
-    // Parse mandatory skills
-    const rawSkills = (mandatorySkillsStr || '')
-      .split(',')
-      .map(s => s.trim())
-      .filter(Boolean);
-
-    let hasDotNet = false;
-
-    rawSkills.forEach(raw => {
-      const upper = raw.toUpperCase();
-
-      if (upper.includes('.NET') || upper.includes('DOTNET') || upper.includes('C#') || upper.includes('CSHARP') || upper.includes('ASP.NET')) {
-        if (!hasDotNet) {
-          andClauses.push('(".NET" OR "dot net" OR "C#")');
-          hasDotNet = true;
-        }
-        return;
-      }
-
-      if (upper === 'DAPPER') {
-        andClauses.push('"Dapper"');
-        return;
-      }
-
-      if (upper.includes('ENTITY FRAMEWORK') || upper === 'EF' || upper === 'EF CORE') {
-        andClauses.push('("Entity Framework" OR "EF Core")');
-        return;
-      }
-
-      if (upper.includes('REACT')) {
-        andClauses.push('("React" OR "React.js" OR "Reactjs")');
-        return;
-      }
-
-      if (upper.includes('ANGULAR')) {
-        andClauses.push('("Angular" OR "AngularJS")');
-        return;
-      }
-
-      if (upper.includes('NODE')) {
-        andClauses.push('("Node" OR "Node.js" OR "Nodejs")');
-        return;
-      }
-
-      if (upper.includes('PYTHON')) {
-        andClauses.push('"Python"');
-        return;
-      }
-
-      if (upper.includes('JAVA') && !upper.includes('JAVASCRIPT')) {
-        andClauses.push('("Java" OR "Core Java" OR "Spring Boot")');
-        return;
-      }
-
-      if (upper.includes('MICROSERVICES') || upper.includes('MICRO SERVICE')) {
-        andClauses.push('("Microservices" OR "Microservice")');
-        return;
-      }
-
-      if (upper.includes('SQL') || upper.includes('POSTGRESQL') || upper.includes('MYSQL')) {
-        andClauses.push('("SQL" OR "PostgreSQL" OR "SQL Server")');
-        return;
-      }
-
-      if (upper.includes('DOCKER')) {
-        andClauses.push('("Docker" OR "Containers")');
-        return;
-      }
-
-      if (upper.includes('KUBERNETES') || upper === 'K8S') {
-        andClauses.push('("Kubernetes" OR "K8s")');
-        return;
-      }
-
-      if (upper.includes('AZURE')) {
-        andClauses.push('("Azure" OR "Microsoft Azure")');
-        return;
-      }
-
-      if (upper.includes('AWS')) {
-        andClauses.push('("AWS" OR "Amazon Web Services")');
-        return;
-      }
-
-      // Default exact phrase
-      andClauses.push(`"${raw}"`);
-    });
-
-    // Parse role title
-    const t = (title || '').toLowerCase();
-    if (t.includes('developer') || t.includes('engineer') || t.includes('programmer')) {
-      andClauses.push('("developer" OR "engineer" OR "programmer")');
-    } else if (t.includes('architect')) {
-      andClauses.push('("architect" OR "technical lead" OR "tech lead")');
-    } else if (t.includes('lead')) {
-      andClauses.push('("lead" OR "team lead" OR "lead engineer")');
-    } else if (t.includes('tester') || t.includes('qa') || t.includes('quality')) {
-      andClauses.push('("QA" OR "tester" OR "SDET" OR "test engineer")');
-    } else if (title && title.trim()) {
-      andClauses.push(`"${title.trim()}"`);
-    }
-
-    if (andClauses.length === 0) {
-      return '(".NET" OR "dot net" OR "C#") AND "Dapper" AND ("developer" OR "engineer" OR "programmer")';
-    }
-
-    return andClauses.join(' AND ');
-  }
-
-  // 3. Restore stored inputs
-  chrome.storage.local.get([
-    'naukri_api_url',
-    'naukri_gemini_api_key',
-    'naukri_job_title',
-    'naukri_target_location',
-    'naukri_target_company',
-    'naukri_mandatory_skills',
-    'naukri_preferred_skills',
-    'naukri_search_strings',
-    'naukri_max_notice',
-    'naukri_job_desc'
-  ], (res) => {
-    if (res.naukri_api_url) apiUrlInput.value = res.naukri_api_url;
-    if (res.naukri_gemini_api_key && geminiApiKeyInput) geminiApiKeyInput.value = res.naukri_gemini_api_key;
-    if (res.naukri_job_title) jobTitleInput.value = res.naukri_job_title;
-    if (res.naukri_target_location && targetLocationInput) targetLocationInput.value = res.naukri_target_location;
-    if (res.naukri_target_company && targetCompanyInput) targetCompanyInput.value = res.naukri_target_company;
-    if (res.naukri_mandatory_skills) mandatorySkillsInput.value = res.naukri_mandatory_skills;
-    if (res.naukri_preferred_skills && preferredSkillsInput) preferredSkillsInput.value = res.naukri_preferred_skills;
-    if (res.naukri_max_notice !== undefined) maxNoticePeriodInput.value = res.naukri_max_notice;
-    if (res.naukri_job_desc) jobDescriptionInput.value = res.naukri_job_desc;
-
-    if (res.naukri_search_strings && searchStringsInput) {
-      searchStringsInput.value = res.naukri_search_strings;
-    }
-  });
-
-  function saveForm() {
-    chrome.storage.local.set({
-      naukri_api_url: apiUrlInput.value.trim(),
-      naukri_gemini_api_key: geminiApiKeyInput ? geminiApiKeyInput.value.trim() : '',
-      naukri_job_title: jobTitleInput.value.trim(),
-      naukri_target_location: targetLocationInput ? targetLocationInput.value.trim() : '',
-      naukri_target_company: targetCompanyInput ? targetCompanyInput.value.trim() : '',
-      naukri_mandatory_skills: mandatorySkillsInput.value.trim(),
-      naukri_preferred_skills: preferredSkillsInput ? preferredSkillsInput.value.trim() : '',
-      naukri_search_strings: searchStringsInput ? searchStringsInput.value.trim() : '',
-      naukri_max_notice: maxNoticePeriodInput.value.trim(),
-      naukri_job_desc: jobDescriptionInput.value.trim()
-    });
-  }
-
-  [apiUrlInput, geminiApiKeyInput, jobTitleInput, targetLocationInput, targetCompanyInput, mandatorySkillsInput, preferredSkillsInput, searchStringsInput, maxNoticePeriodInput, jobDescriptionInput].forEach(el => {
-    if (el) {
-      el.addEventListener('input', saveForm);
-      el.addEventListener('change', saveForm);
-    }
-  });
-
-  // 4a. Generate String Button — on-demand local boolean string builder (reveals field on click)
-  if (generateStringBtn && searchStringsInput) {
-    generateStringBtn.addEventListener('click', () => {
-      const title = jobTitleInput.value.trim() || 'Software Engineer';
-      const generated = buildOptimalBooleanString(title, mandatorySkillsInput.value, preferredSkillsInput ? preferredSkillsInput.value : '');
-      searchStringsInput.value = generated;
-      saveForm();
-      const container = document.getElementById('stringsFieldContainer');
-      if (container) {
-        container.classList.remove('hidden');
-      }
-      showAlert('Boolean search string generated.', 'success');
-    });
-  }
-
-  // 4b. Copy Boolean Search String Button
-  if (copyStringBtn && searchStringsInput) {
-    copyStringBtn.addEventListener('click', async () => {
-      const text = searchStringsInput.value.trim();
-      if (!text) {
-        showAlert('No search string to copy. Click "Generate String" to create one.', 'warn');
-        return;
-      }
-      try {
-        await navigator.clipboard.writeText(text);
-        const originalText = copyStringBtn.textContent;
-        copyStringBtn.textContent = '✓ Copied!';
-        copyStringBtn.classList.add('copied');
-        setTimeout(() => {
-          copyStringBtn.textContent = originalText;
-          copyStringBtn.classList.remove('copied');
-        }, 1500);
-      } catch (err) {
-        // Fallback copy
-        searchStringsInput.select();
-        document.execCommand('copy');
-        copyStringBtn.textContent = '✓ Copied!';
-        setTimeout(() => { copyStringBtn.textContent = '📋 Copy String'; }, 1500);
-      }
-    });
-  }
-
-  // 5. Regenerate Boolean Search String Button (uses backend API or local generator)
-  if (regenerateStringBtn && searchStringsInput) {
-    regenerateStringBtn.addEventListener('click', async () => {
-      const title = jobTitleInput.value.trim() || 'Software Engineer';
-      const mandatorySkills = mandatorySkillsInput.value
-        .split(',')
-        .map(s => s.trim())
-        .filter(Boolean);
-      const preferredSkills = preferredSkillsInput ? preferredSkillsInput.value
-        .split(',')
-        .map(s => s.trim())
-        .filter(Boolean) : [];
-      const location = targetLocationInput ? targetLocationInput.value.trim() : '';
-      const rawText = jobDescriptionInput.value.trim();
-
-      regenerateStringBtn.textContent = 'Generating...';
-
-      try {
-        const baseApi = getBaseApiUrl();
-        const apiKey = getGeminiApiKey();
-        const headers = {};
-        if (apiKey) headers['X-Gemini-Api-Key'] = apiKey;
-
-        const res = await callApiViaBackground(`${baseApi}/api/generate-search-string`, {
-          title,
-          mandatorySkills,
-          preferredSkills,
-          location,
-          rawText,
-          maxNoticePeriodDays: parseInt(maxNoticePeriodInput.value, 10) || 30
-        }, headers);
-
-        if (res && res.searchString) {
-          searchStringsInput.value = res.searchString;
-          saveForm();
-          const container = document.getElementById('stringsFieldContainer');
-          if (container) container.classList.remove('hidden');
-          showAlert('Boolean search string regenerated using AI.', 'success');
-          return;
-        }
-      } catch (e) {
-        // Fallback to deterministic optimal string generator
-      } finally {
-        regenerateStringBtn.textContent = '⚡ AI Refine';
-      }
-
-      // Local fallback
-      const localString = buildOptimalBooleanString(title, mandatorySkillsInput.value, preferredSkillsInput ? preferredSkillsInput.value : '');
-      searchStringsInput.value = localString;
-      saveForm();
-      const container = document.getElementById('stringsFieldContainer');
-      if (container) container.classList.remove('hidden');
-      showAlert('Boolean search string regenerated.', 'info');
-    });
-  }
-
-  // 6. Toggle HTTP / HTTPS quick switch
-  if (toggleHttpBtn) {
+  if (toggleHttpBtn && apiUrlInput) {
     toggleHttpBtn.addEventListener('click', () => {
       const current = apiUrlInput.value.trim();
       if (current.includes('5001')) {
@@ -322,390 +69,306 @@ document.addEventListener('DOMContentLoaded', async () => {
     });
   }
 
-  function getBaseApiUrl() {
-    const full = apiUrlInput.value.trim() || 'http://localhost:5000';
-    return full.replace(/\/api\/(evaluate|analyze-profile|generate-search-string).*/i, '').replace(/\/+$/, '');
-  }
-
-  function getGeminiApiKey() {
-    return geminiApiKeyInput ? geminiApiKeyInput.value.trim() : '';
-  }
-
+  // 2. Alert helper
   function showAlert(message, type = 'info') {
-    statusAlert.className = `alert alert-${type}`;
+    if (!statusAlert) return;
+    statusAlert.className = 'alert alert-' + type;
     statusAlert.textContent = message;
     statusAlert.classList.remove('hidden');
+    clearTimeout(statusAlert._timer);
+    statusAlert._timer = setTimeout(() => {
+      statusAlert.classList.add('hidden');
+    }, 4000);
   }
 
-  function hideAlert() {
-    statusAlert.classList.add('hidden');
+  // 3. Multi-Profile Management
+  function applyProfileToForm(p) {
+    if (!p) return;
+    if (jobTitleInput) jobTitleInput.value = p.jobTitle || '';
+    if (targetLocationInput) targetLocationInput.value = p.targetLocation || '';
+    if (targetCompanyInput) targetCompanyInput.value = p.targetCompany || '';
+    if (mandatorySkillsInput) mandatorySkillsInput.value = p.mandatorySkills || '';
+    if (preferredSkillsInput) preferredSkillsInput.value = p.preferredSkills || '';
+    if (maxNoticePeriodInput) maxNoticePeriodInput.value = p.maxNoticePeriod !== undefined ? p.maxNoticePeriod : '30';
+    if (jobDescriptionInput) jobDescriptionInput.value = p.jobDescription || '';
+    if (activeProfileHeading) activeProfileHeading.textContent = p.name || p.jobTitle || 'Role Profile';
   }
 
-  function promptForApiKey() {
-    showAlert('Gemini API key is required. Please paste your key in Settings below.', 'error');
-    if (settingsPanel) {
-      settingsPanel.classList.remove('hidden');
-    }
-    if (geminiApiKeyInput) {
-      geminiApiKeyInput.focus();
-    }
-  }
-
-  async function ensureContentScript(tabId) {
-    try {
-      await chrome.tabs.sendMessage(tabId, { action: 'PING' });
-    } catch (err) {
-      await chrome.scripting.executeScript({
-        target: { tabId: tabId },
-        files: ['content.js']
+  function renderProfileUI() {
+    // 1. Render interactive segment pills
+    if (profilePillsList) {
+      profilePillsList.innerHTML = '';
+      profiles.forEach(p => {
+        const pill = document.createElement('button');
+        pill.type = 'button';
+        const isActive = p.id === activeProfileId;
+        pill.className = 'profile-pill' + (isActive ? ' active' : '');
+        pill.textContent = p.name || p.jobTitle || 'Role Profile';
+        pill.title = 'Click to edit or switch to ' + p.name;
+        
+        pill.addEventListener('click', () => {
+          if (activeProfileId === p.id) {
+            // Toggle details open/close if clicking active pill
+            if (profileDetailsContainer) {
+              profileDetailsContainer.classList.toggle('hidden');
+            }
+          } else {
+            activeProfileId = p.id;
+            const target = profiles.find(item => item.id === activeProfileId);
+            applyProfileToForm(target);
+            renderProfileUI();
+            saveForm();
+            // Open details when selecting a profile
+            if (profileDetailsContainer) {
+              profileDetailsContainer.classList.remove('hidden');
+            }
+            showAlert('Editing profile: ' + (target ? target.name : 'Selected'), 'info');
+          }
+        });
+        profilePillsList.appendChild(pill);
       });
-      await chrome.scripting.insertCSS({
-        target: { tabId: tabId },
-        files: ['content.css']
+    }
+
+    // 2. Render dropdown options for sync
+    if (profileSelect) {
+      profileSelect.innerHTML = '';
+      profiles.forEach(p => {
+        const opt = document.createElement('option');
+        opt.value = p.id;
+        opt.textContent = p.name || p.jobTitle || 'Role Profile';
+        if (p.id === activeProfileId) opt.selected = true;
+        profileSelect.appendChild(opt);
       });
+    }
+
+    // 3. Update delete button state
+    if (deleteProfileBtn) {
+      deleteProfileBtn.disabled = profiles.length <= 1;
+      const cur = profiles.find(p => p.id === activeProfileId);
+      deleteProfileBtn.title = profiles.length <= 1 
+        ? 'Cannot delete the only profile' 
+        : ('Delete "' + (cur ? cur.name : 'active') + '" profile');
     }
   }
 
-  // 7. Check active tab status & detect attached resume
+  if (collapseProfileDetailsBtn && profileDetailsContainer) {
+    collapseProfileDetailsBtn.addEventListener('click', () => {
+      profileDetailsContainer.classList.add('hidden');
+    });
+  }
+
+  function saveForm() {
+    const active = profiles.find(p => p.id === activeProfileId);
+    if (active) {
+      active.jobTitle = jobTitleInput ? jobTitleInput.value.trim() : active.jobTitle;
+      active.name = jobTitleInput && jobTitleInput.value.trim() ? jobTitleInput.value.trim() : active.name;
+      active.targetLocation = targetLocationInput ? targetLocationInput.value.trim() : '';
+      active.targetCompany = targetCompanyInput ? targetCompanyInput.value.trim() : '';
+      active.mandatorySkills = mandatorySkillsInput ? mandatorySkillsInput.value.trim() : '';
+      active.preferredSkills = preferredSkillsInput ? preferredSkillsInput.value.trim() : '';
+      active.maxNoticePeriod = maxNoticePeriodInput ? maxNoticePeriodInput.value.trim() : '30';
+      active.jobDescription = jobDescriptionInput ? jobDescriptionInput.value.trim() : '';
+
+      if (activeProfileHeading) activeProfileHeading.textContent = active.name;
+
+      // Update active pill text
+      if (profilePillsList) {
+        const activePill = profilePillsList.querySelector('.profile-pill.active');
+        if (activePill) activePill.textContent = active.name;
+      }
+    }
+
+    chrome.storage.local.set({
+      naukri_profiles: profiles,
+      naukri_active_profile_id: activeProfileId,
+      naukri_api_url: apiUrlInput ? apiUrlInput.value.trim() : 'http://localhost:5000',
+      naukri_gemini_api_key: geminiApiKeyInput ? geminiApiKeyInput.value.trim() : '',
+      naukri_job_title: (active && active.jobTitle) || '',
+      naukri_target_location: (active && active.targetLocation) || '',
+      naukri_target_company: (active && active.targetCompany) || '',
+      naukri_mandatory_skills: (active && active.mandatorySkills) || '',
+      naukri_preferred_skills: (active && active.preferredSkills) || '',
+      naukri_max_notice: (active && active.maxNoticePeriod) || '30',
+      naukri_job_desc: (active && active.jobDescription) || ''
+    });
+  }
+
+  // 4. Initial Storage Load
+  chrome.storage.local.get([
+    'naukri_api_url',
+    'naukri_gemini_api_key',
+    'naukri_profiles',
+    'naukri_active_profile_id',
+    'naukri_job_title',
+    'naukri_target_location',
+    'naukri_target_company',
+    'naukri_mandatory_skills',
+    'naukri_preferred_skills',
+    'naukri_max_notice',
+    'naukri_job_desc'
+  ], (res) => {
+    if (res.naukri_api_url && apiUrlInput) apiUrlInput.value = res.naukri_api_url;
+    if (res.naukri_gemini_api_key && geminiApiKeyInput) geminiApiKeyInput.value = res.naukri_gemini_api_key;
+
+    if (res.naukri_profiles && Array.isArray(res.naukri_profiles) && res.naukri_profiles.length > 0) {
+      profiles = res.naukri_profiles;
+      activeProfileId = res.naukri_active_profile_id || profiles[0].id;
+    } else {
+      const dotnetProfile = {
+        id: 'profile_' + Date.now(),
+        name: res.naukri_job_title || 'Senior .NET Full Stack Engineer',
+        jobTitle: res.naukri_job_title || 'Senior .NET Full Stack Engineer',
+        targetLocation: res.naukri_target_location || 'Bengaluru',
+        targetCompany: res.naukri_target_company || '',
+        mandatorySkills: res.naukri_mandatory_skills || 'C#, .NET Core, Microservices, SQL, Entity Framework',
+        preferredSkills: res.naukri_preferred_skills || 'Docker, Redis, Azure, CI/CD',
+        maxNoticePeriod: res.naukri_max_notice !== undefined ? res.naukri_max_notice : '30',
+        jobDescription: res.naukri_job_desc || 'We are looking for a Senior .NET Developer with 4+ years of hands-on experience in C#, ASP.NET Core, REST APIs, and microservices architecture. Strong knowledge of PostgreSQL/SQL Server, Docker, and CI/CD pipelines is preferred. Candidates must be available to join within 30 days or less.'
+      };
+
+      const pythonProfile = {
+        id: 'profile_' + (Date.now() + 1),
+        name: 'Python Backend Engineer',
+        jobTitle: 'Senior Python Backend Developer',
+        targetLocation: 'Bengaluru',
+        targetCompany: '',
+        mandatorySkills: 'Python, Django, FastAPI, PostgreSQL, REST APIs',
+        preferredSkills: 'Docker, Redis, AWS, Celery, Kubernetes',
+        maxNoticePeriod: '30',
+        jobDescription: 'Seeking an experienced Python developer with strong background in REST APIs, FastAPI/Django, PostgreSQL, and scalable microservices architecture. Experience with cloud environments (AWS) and containers is preferred.'
+      };
+
+      profiles = [dotnetProfile, pythonProfile];
+      activeProfileId = dotnetProfile.id;
+    }
+
+    renderProfileUI();
+    const active = profiles.find(p => p.id === activeProfileId) || profiles[0];
+    applyProfileToForm(active);
+  });
+
+  // 5. New Profile Card UI handlers
+  if (newProfileBtn && newProfileCard) {
+    newProfileBtn.addEventListener('click', () => {
+      newProfileCard.classList.remove('hidden');
+      if (newProfileNameInput) {
+        newProfileNameInput.value = '';
+        newProfileNameInput.focus();
+      }
+    });
+  }
+
+  function closeNewProfileCard() {
+    if (newProfileCard) newProfileCard.classList.add('hidden');
+    if (newProfileNameInput) newProfileNameInput.value = '';
+  }
+
+  if (cancelNewProfileBtn) cancelNewProfileBtn.addEventListener('click', closeNewProfileCard);
+  if (dismissNewProfileBtn) dismissNewProfileBtn.addEventListener('click', closeNewProfileCard);
+
+  function handleCreateNewProfile() {
+    const entered = newProfileNameInput ? newProfileNameInput.value.trim() : '';
+    if (!entered) {
+      showAlert('Please enter a role name for the new profile.', 'error');
+      newProfileNameInput?.focus();
+      return;
+    }
+
+    const titleTrimmed = entered.trim();
+    const isPython = titleTrimmed.toLowerCase().includes('python');
+
+    const newProf = {
+      id: 'profile_' + Date.now(),
+      name: titleTrimmed,
+      jobTitle: titleTrimmed,
+      targetLocation: targetLocationInput ? targetLocationInput.value.trim() : 'Bengaluru',
+      targetCompany: '',
+      mandatorySkills: isPython ? 'Python, Django, FastAPI, PostgreSQL' : '',
+      preferredSkills: isPython ? 'Docker, Redis, AWS, Celery' : '',
+      maxNoticePeriod: '30',
+      jobDescription: isPython 
+        ? 'Seeking an experienced Python developer with strong background in REST APIs, PostgreSQL, and scalable backend architecture.' 
+        : ('Requirements and skills for ' + titleTrimmed + '.')
+    };
+
+    profiles.push(newProf);
+    activeProfileId = newProf.id;
+    closeNewProfileCard();
+    renderProfileUI();
+    applyProfileToForm(newProf);
+    saveForm();
+
+    // Open profile details immediately so the user can configure it
+    if (profileDetailsContainer) {
+      profileDetailsContainer.classList.remove('hidden');
+    }
+
+    showAlert('Profile "' + newProf.name + '" created! You can now adjust requirements below.', 'success');
+    if (mandatorySkillsInput) mandatorySkillsInput.focus();
+  }
+
+  if (confirmNewProfileBtn) {
+    confirmNewProfileBtn.addEventListener('click', handleCreateNewProfile);
+  }
+
+  if (newProfileNameInput) {
+    newProfileNameInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        handleCreateNewProfile();
+      } else if (e.key === 'Escape') {
+        closeNewProfileCard();
+      }
+    });
+  }
+
+  // 6. Delete Profile
+  if (deleteProfileBtn) {
+    deleteProfileBtn.addEventListener('click', () => {
+      if (profiles.length <= 1) {
+        showAlert('Cannot delete the only remaining profile.', 'error');
+        return;
+      }
+      const cur = profiles.find(p => p.id === activeProfileId);
+      if (!confirm('Are you sure you want to delete profile "' + (cur ? cur.name : 'this profile') + '"?')) {
+        return;
+      }
+
+      profiles = profiles.filter(p => p.id !== activeProfileId);
+      activeProfileId = profiles[0].id;
+      renderProfileUI();
+      applyProfileToForm(profiles[0]);
+      saveForm();
+      showAlert('Profile deleted successfully.', 'info');
+    });
+  }
+
+  // 7. Auto-save form changes
+  [jobTitleInput, targetLocationInput, targetCompanyInput, mandatorySkillsInput, preferredSkillsInput, maxNoticePeriodInput, jobDescriptionInput, apiUrlInput, geminiApiKeyInput].forEach(el => {
+    if (el) {
+      el.addEventListener('input', saveForm);
+      el.addEventListener('change', saveForm);
+    }
+  });
+
+  // 8. Tab status detection
   const [activeTab] = await chrome.tabs.query({ active: true, currentWindow: true });
   if (activeTab && activeTab.id) {
     try {
-      await ensureContentScript(activeTab.id);
       const response = await chrome.tabs.sendMessage(activeTab.id, { action: 'PING' });
-      if (response) {
-        if (response.hasResume && resumeTick) {
-          resumeTick.classList.remove('hidden');
-        } else if (resumeTick) {
-          resumeTick.classList.add('hidden');
-        }
-
+      if (response && pageStatus) {
         if (response.platform === 'linkedin' || (activeTab.url && activeTab.url.includes('linkedin.com'))) {
           pageStatus.textContent = 'LinkedIn Recruiter';
-          pageStatus.className = 'status-pill status-ready';
         } else if (response.isProfilePage) {
           pageStatus.textContent = 'Profile Opened';
-          pageStatus.className = 'status-pill status-ready';
         } else if (response.cardCount > 0) {
-          pageStatus.textContent = `${response.cardCount} Cards`;
-          pageStatus.className = 'status-pill status-ready';
+          pageStatus.textContent = response.cardCount + ' Cards';
         } else {
           pageStatus.textContent = 'Ready';
-          pageStatus.className = 'status-pill status-ready';
         }
       }
     } catch (e) {
-      pageStatus.textContent = 'Ready';
-      pageStatus.className = 'status-pill status-ready';
+      if (pageStatus) pageStatus.textContent = 'Ready';
     }
-  }
-
-  // 8. Button: Deep Analyze Opened Profile & Resume
-  deepAuditBtn.addEventListener('click', async () => {
-    hideAlert();
-    saveForm();
-
-    const apiKey = getGeminiApiKey();
-    const baseApi = getBaseApiUrl();
-    const jobTitle = jobTitleInput.value.trim() || 'Target Role';
-    const targetLocation = targetLocationInput ? targetLocationInput.value.trim() : '';
-    const targetCompany = targetCompanyInput ? targetCompanyInput.value.trim() : '';
-    const rawJobDescription = jobDescriptionInput.value.trim();
-    const mandatorySkills = mandatorySkillsInput.value
-      .split(',')
-      .map(s => s.trim())
-      .filter(Boolean);
-    const preferredSkills = preferredSkillsInput ? preferredSkillsInput.value
-      .split(',')
-      .map(s => s.trim())
-      .filter(Boolean) : [];
-    const maxNoticeDays = parseInt(maxNoticePeriodInput.value, 10) || 0;
-
-    if (!rawJobDescription) {
-      showAlert('Please enter the Job Description / Requirements first.', 'error');
-      return;
-    }
-
-    const [currentTab] = await chrome.tabs.query({ active: true, currentWindow: true });
-    if (!currentTab || !currentTab.id) {
-      showAlert('Unable to detect active browser tab.', 'error');
-      return;
-    }
-
-    deepAuditBtn.disabled = true;
-    deepAuditBtn.querySelector('.btn-spinner').classList.remove('hidden');
-    deepAuditBtn.querySelector('.btn-text').textContent = 'Analyzing Profile & Resume...';
-
-    try {
-      await ensureContentScript(currentTab.id);
-
-      const res = await chrome.tabs.sendMessage(currentTab.id, {
-        action: 'START_DEEP_AUDIT',
-        apiUrl: baseApi,
-        apiKey: apiKey,
-        jobDescription: {
-          title: jobTitle,
-          location: targetLocation,
-          targetCompany: targetCompany,
-          rawText: rawJobDescription,
-          mandatorySkills: mandatorySkills,
-          preferredSkills: preferredSkills,
-          maxNoticePeriodDays: maxNoticeDays
-        }
-      });
-
-      if (res && res.started) {
-        showAlert('Deep Audit Report opened directly on the candidate page.', 'success');
-      } else {
-        showAlert('Could not start audit. Make sure an opened candidate profile or resume is active on this tab.', 'error');
-      }
-    } catch (error) {
-      console.error('[Profile Audit Error]', error);
-      if (error.message && error.message.toLowerCase().includes('api key')) {
-        promptForApiKey();
-      } else {
-        showAlert(`Error: ${error.message || 'Could not communicate with page.'}`, 'error');
-      }
-    } finally {
-      deepAuditBtn.disabled = false;
-      deepAuditBtn.querySelector('.btn-spinner').classList.add('hidden');
-      deepAuditBtn.querySelector('.btn-text').textContent = 'Deep Analyze Opened Profile & Resume';
-    }
-  });
-
-  // 8b. Button: Analyze LinkedIn Recruiter Profile
-  if (linkedInAuditBtn) {
-    linkedInAuditBtn.addEventListener('click', async () => {
-      hideAlert();
-      saveForm();
-
-      const apiKey = getGeminiApiKey();
-      const baseApi = getBaseApiUrl();
-      const jobTitle = jobTitleInput.value.trim() || 'Target Role';
-      const targetLocation = targetLocationInput ? targetLocationInput.value.trim() : '';
-      const targetCompany = targetCompanyInput ? targetCompanyInput.value.trim() : '';
-      const rawJobDescription = jobDescriptionInput.value.trim();
-      const mandatorySkills = mandatorySkillsInput.value
-        .split(',')
-        .map(s => s.trim())
-        .filter(s => s.length > 0);
-      const preferredSkills = preferredSkillsInput ? preferredSkillsInput.value
-        .split(',')
-        .map(s => s.trim())
-        .filter(s => s.length > 0) : [];
-      const maxNotice = parseInt(maxNoticePeriodInput.value, 10) || 30;
-
-      const jobDescription = {
-        title: jobTitle,
-        location: targetLocation,
-        targetCompany: targetCompany,
-        rawText: rawJobDescription,
-        mandatorySkills: mandatorySkills,
-        preferredSkills: preferredSkills,
-        maxNoticePeriodDays: maxNotice
-      };
-
-      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-      if (!tab || !tab.id) {
-        showAlert('No active browser tab found.', 'error');
-        return;
-      }
-
-      const isLinkedIn = tab.url && (tab.url.includes('linkedin.com') || tab.url.includes('talent.linkedin.com'));
-      if (!isLinkedIn) {
-        showAlert('To analyze LinkedIn Recruiter, open a candidate profile or drawer on LinkedIn first.', 'warn');
-        return;
-      }
-
-      linkedInAuditBtn.disabled = true;
-      linkedInAuditBtn.querySelector('.btn-spinner').classList.remove('hidden');
-      linkedInAuditBtn.querySelector('.btn-text').textContent = 'Analyzing LinkedIn Profile...';
-
-      try {
-        await ensureContentScript(tab.id);
-        const response = await chrome.tabs.sendMessage(tab.id, {
-          action: 'START_LINKEDIN_AUDIT',
-          apiUrl: baseApi,
-          jobDescription: jobDescription,
-          apiKey: apiKey
-        });
-
-        if (response && response.success) {
-          showAlert('LinkedIn Recruiter Audit opened on the active tab.', 'success');
-        } else {
-          showAlert(response?.error || 'Could not audit LinkedIn page. Ensure candidate profile or drawer is open.', 'error');
-        }
-      } catch (error) {
-        console.error('[LinkedIn Audit Error]', error);
-        if (error.message && error.message.toLowerCase().includes('api key')) {
-          promptForApiKey();
-        } else {
-          showAlert(`Error: ${error.message || 'Could not communicate with LinkedIn page.'}`, 'error');
-        }
-      } finally {
-        linkedInAuditBtn.disabled = false;
-        linkedInAuditBtn.querySelector('.btn-spinner').classList.add('hidden');
-        linkedInAuditBtn.querySelector('.btn-text').textContent = 'Analyze LinkedIn Recruiter Profile';
-      }
-    });
-  }
-
-  // 9. Button: Evaluate Search Page Cards
-  evaluateBtn.addEventListener('click', async () => {
-    hideAlert();
-    saveForm();
-    resultsPanel.classList.add('hidden');
-
-    const apiKey = getGeminiApiKey();
-    const baseApi = getBaseApiUrl();
-    const evaluateUrl = `${baseApi}/api/evaluate`;
-    const jobTitle = jobTitleInput.value.trim() || 'Role';
-    const targetLocation = targetLocationInput ? targetLocationInput.value.trim() : '';
-    const targetCompany = targetCompanyInput ? targetCompanyInput.value.trim() : '';
-    const rawJobDescription = jobDescriptionInput.value.trim();
-    const mandatorySkills = mandatorySkillsInput.value
-      .split(',')
-      .map(s => s.trim())
-      .filter(Boolean);
-    const preferredSkills = preferredSkillsInput ? preferredSkillsInput.value
-      .split(',')
-      .map(s => s.trim())
-      .filter(Boolean) : [];
-    const maxNoticeDays = parseInt(maxNoticePeriodInput.value, 10) || 0;
-
-    if (!rawJobDescription) {
-      showAlert('Please enter the Job Description / Requirements first.', 'error');
-      return;
-    }
-
-    const [currentTab] = await chrome.tabs.query({ active: true, currentWindow: true });
-    if (!currentTab || !currentTab.id) {
-      showAlert('Unable to detect active browser tab.', 'error');
-      return;
-    }
-
-    evaluateBtn.disabled = true;
-    evaluateBtn.querySelector('.btn-spinner').classList.remove('hidden');
-    evaluateBtn.querySelector('.btn-text').textContent = 'Evaluating Cards...';
-
-    try {
-      await ensureContentScript(currentTab.id);
-      const scrapeRes = await chrome.tabs.sendMessage(currentTab.id, { action: 'SCRAPE_CANDIDATES' });
-
-      if (!scrapeRes || !scrapeRes.success || !scrapeRes.candidates || scrapeRes.candidates.length === 0) {
-        showAlert('No candidate search cards found on this page. If you opened a candidate profile, click "Deep Analyze Opened Profile & Resume" above.', 'error');
-        return;
-      }
-
-      showAlert(`Analyzing ${scrapeRes.candidates.length} candidate cards...`, 'info');
-
-      const requestPayload = {
-        jobDescription: {
-          title: jobTitle,
-          location: targetLocation,
-          targetCompany: targetCompany,
-          rawText: rawJobDescription,
-          mandatorySkills: mandatorySkills,
-          preferredSkills: preferredSkills,
-          maxNoticePeriodDays: maxNoticeDays
-        },
-        candidates: scrapeRes.candidates
-      };
-
-      const headers = {};
-      if (apiKey) {
-        headers['X-Gemini-Api-Key'] = apiKey;
-      }
-
-      const responseData = await callApiViaBackground(evaluateUrl, requestPayload, headers);
-      const evaluations = responseData.evaluations || responseData;
-
-      if (!Array.isArray(evaluations)) {
-        throw new Error('API returned invalid evaluations format.');
-      }
-
-      const injectRes = await chrome.tabs.sendMessage(currentTab.id, {
-        action: 'INJECT_EVALUATIONS',
-        evaluations: evaluations,
-        targetLocation: targetLocation,
-        targetCompany: targetCompany
-      });
-
-      let worthCount = 0;
-      let maybeCount = 0;
-      let skipCount = 0;
-
-      evaluations.forEach(ev => {
-        const score = parseInt(ev.matchPercentage, 10) || 0;
-        const rec = (ev.recommendation || '').toUpperCase();
-        const isNeg = rec.includes('SKIP') || rec.includes('REJECT') || rec.includes('NOT') || rec.includes('DO NOT') || score < 50;
-        const isPos = (rec.includes('WORTH') || rec.includes('OPEN') || rec.includes('STRONG') || rec.includes('FIT')) && !isNeg && score >= 70;
-        if (isPos) worthCount++;
-        else if (isNeg) skipCount++;
-        else maybeCount++;
-      });
-
-      countWorth.textContent = worthCount;
-      countMaybe.textContent = maybeCount;
-      countSkip.textContent = skipCount;
-      resultsPanel.classList.remove('hidden');
-
-      const injected = injectRes?.injectedCount || evaluations.length;
-      showAlert(`Evaluated ${injected} candidate cards.`, 'success');
-    } catch (error) {
-      console.error('[Evaluation Error]', error);
-      if (error.message && error.message.toLowerCase().includes('api key')) {
-        promptForApiKey();
-      } else {
-        showAlert(`Evaluation failed: ${error.message}`, 'error');
-      }
-    } finally {
-      evaluateBtn.disabled = false;
-      evaluateBtn.querySelector('.btn-spinner').classList.add('hidden');
-      evaluateBtn.querySelector('.btn-text').textContent = 'Evaluate Search Page Cards';
-    }
-  });
-
-  async function callApiViaBackground(url, payload, headers = {}) {
-    return new Promise((resolve, reject) => {
-      chrome.runtime.sendMessage({
-        action: 'CALL_API',
-        url: url,
-        method: 'POST',
-        headers: headers,
-        body: payload
-      }, (response) => {
-        if (chrome.runtime.lastError) {
-          directFetch(url, payload, headers).then(resolve).catch(reject);
-          return;
-        }
-
-        if (response && response.success) {
-          resolve(response.data);
-        } else {
-          const err = new Error(response?.error || 'Failed to communicate with API server');
-          reject(err);
-        }
-      });
-    });
-  }
-
-  async function directFetch(url, payload, headers = {}) {
-    const res = await fetch(url, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Accept': 'application/json',
-        ...headers
-      },
-      body: JSON.stringify(payload)
-    });
-    const text = await res.text();
-    let json;
-    try { json = JSON.parse(text); } catch { json = null; }
-
-    if (!res.ok) {
-      throw new Error(json?.error || `API error HTTP ${res.status}: ${text || res.statusText}`);
-    }
-    return json;
   }
 });

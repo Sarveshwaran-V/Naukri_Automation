@@ -19,14 +19,11 @@
         </div>
         <div class="brand-text-wrap">
           <h1 class="brand-title">c<span class="ai-spark">A</span>nb<span class="ai-spark">I</span>date</h1>
-          <p class="brand-sub">TALENT INTELLIGENCE &amp; RESUME AUDIT</p>
+          <p class="brand-sub">TALENT INTELLIGENCE</p>
         </div>
       </div>
       <div class="header-right">
-        <span id="resumeTick" class="resume-pill hidden" title="Attached CV detected on active page">
-          <span class="tick-mark">✓</span> Resume detected
-        </span>
-        <div id="page-status" class="status-pill status-ready">Checking...</div>
+        <span id="page-status" class="status-pill status-ready">Ready</span>
         <button type="button" id="toggleSettingsBtn" class="icon-btn" title="Settings">⚙</button>
       </div>
     </header>
@@ -69,185 +66,177 @@
       </div>
     </section>
 
-    <!-- Main Form -->
+    <!-- Main Body -->
     <main class="form-body">
-      <!-- Job Title & Max Notice -->
-      <div class="form-row">
-        <div class="form-group flex-1">
-          <label for="jobTitle">Target Job Title</label>
-          <input 
-            type="text" 
-            id="jobTitle" 
-            class="form-control" 
-            placeholder="e.g. Senior .NET Developer" 
-            value="Senior .NET Full Stack Engineer" 
-          />
+      <!-- Profile Manager Section -->
+      <div class="profile-manager-bar">
+        <div class="profile-manager-header">
+          <label class="profile-select-label">Target Role Profiles</label>
+          <div class="profile-header-actions">
+            <button type="button" id="newProfileBtn" class="btn-profile-new-pill" title="Add a new target search profile">
+              + New Profile
+            </button>
+            <button type="button" id="deleteProfileBtn" class="btn-profile-delete-icon" title="Delete Active Profile">
+              🗑
+            </button>
+          </div>
         </div>
-        <div class="form-group flex-notice">
-          <label for="maxNoticePeriod">Max Notice</label>
-          <div class="input-suffix-wrap">
+
+        <!-- Interactive Profile Pills (Instant 1-Click Select/Edit) -->
+        <div id="profilePillsList" class="profile-pills-list">
+          <!-- Dynamically populated profile pills (e.g. [.NET Full Stack] [Python Engineer]) -->
+        </div>
+
+        <div class="profile-pills-hint">Click a profile to view or edit requirements.</div>
+
+        <!-- Hidden select for sync/accessibility -->
+        <select id="profileSelect" class="profile-select-hidden"></select>
+
+        <!-- Inline Add New Profile Card -->
+        <div id="newProfileCard" class="new-profile-card hidden">
+          <div class="new-profile-header">
+            <span class="new-profile-title">New Search Profile</span>
+            <button type="button" id="dismissNewProfileBtn" class="close-card-btn" title="Cancel">&times;</button>
+          </div>
+          <div class="new-profile-input-row">
             <input 
-              type="number" 
-              id="maxNoticePeriod" 
+              type="text" 
+              id="newProfileNameInput" 
               class="form-control" 
-              min="0" 
-              max="180" 
-              value="30" 
+              placeholder="e.g. Embedded Software Engineer, DevOps Lead..." 
             />
-            <span class="input-suffix">days</span>
+          </div>
+          <div class="new-profile-actions">
+            <button type="button" id="confirmNewProfileBtn" class="btn-profile-confirm">Create Profile</button>
+            <button type="button" id="cancelNewProfileBtn" class="btn-profile-cancel">Cancel</button>
           </div>
         </div>
       </div>
 
-      <!-- Location & Company Filter Row -->
-      <div class="form-row">
-        <div class="form-group flex-1">
-          <div class="label-row">
-            <label for="targetLocation" style="display: flex; align-items: center; gap: 4px;">
-              <span>Location</span>
-              <span class="priority-badge-normal" style="font-size: 9px; background: #e0f2fe; color: #0369a1;">City Match</span>
-            </label>
+      <!-- Collapsible Profile Requirements Details Container -->
+      <!-- Appears only when user clicks an existing profile or creates a new one -->
+      <div id="profileDetailsContainer" class="profile-details-container hidden">
+        <div class="profile-details-header">
+          <div class="profile-details-title-wrap">
+            <span class="profile-editing-label">Configuring Requirements:</span>
+            <span id="activeProfileHeading" class="profile-editing-name">Role Profile</span>
           </div>
-          <input 
-            type="text" 
-            id="targetLocation" 
-            class="form-control" 
-            placeholder="e.g. Bengaluru, Hyderabad" 
-            value="Bengaluru" 
-          />
+          <button type="button" id="collapseProfileDetailsBtn" class="btn-collapse-details" title="Close requirements editor">
+            Done ✕
+          </button>
         </div>
-        <div class="form-group flex-1">
-          <div class="label-row">
-            <label for="targetCompany" style="display: flex; align-items: center; gap: 4px;">
-              <span>Company</span>
-              <span class="priority-badge-normal" style="font-size: 9px; background: #ede9fe; color: #6b21a8;">Peer / Domain</span>
-            </label>
-          </div>
-          <input 
-            type="text" 
-            id="targetCompany" 
-            class="form-control" 
-            placeholder="e.g. KLA, Google, Intel" 
-            value="" 
-          />
-        </div>
-      </div>
 
-      <!-- Skills Section: Mandatory vs Skills -->
-      <div class="skills-card">
+        <!-- Job Title & Max Notice -->
+        <div class="form-row">
+          <div class="form-group flex-1">
+            <label for="jobTitle">Target Job Title</label>
+            <input 
+              type="text" 
+              id="jobTitle" 
+              class="form-control" 
+              placeholder="e.g. Senior .NET Developer" 
+              value="Senior .NET Full Stack Engineer" 
+            />
+          </div>
+          <div class="form-group flex-notice">
+            <label for="maxNoticePeriod">Max Notice</label>
+            <div class="input-suffix-wrap">
+              <input 
+                type="number" 
+                id="maxNoticePeriod" 
+                class="form-control" 
+                min="0" 
+                max="180" 
+                value="30" 
+              />
+              <span class="input-suffix">days</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Location & Company Filter Row -->
+        <div class="form-row">
+          <div class="form-group flex-1">
+            <div class="label-row">
+              <label for="targetLocation" style="display: flex; align-items: center; gap: 4px;">
+                <span>Location</span>
+                <span class="priority-badge-normal" style="font-size: 9px; background: #e0f2fe; color: #0369a1;">City Match</span>
+              </label>
+            </div>
+            <input 
+              type="text" 
+              id="targetLocation" 
+              class="form-control" 
+              placeholder="e.g. Bengaluru, Hyderabad" 
+              value="Bengaluru" 
+            />
+          </div>
+          <div class="form-group flex-1">
+            <div class="label-row">
+              <label for="targetCompany" style="display: flex; align-items: center; gap: 4px;">
+                <span>Company</span>
+                <span class="priority-badge-normal" style="font-size: 9px; background: #ede9fe; color: #6b21a8;">Peer / Domain</span>
+              </label>
+            </div>
+            <input 
+              type="text" 
+              id="targetCompany" 
+              class="form-control" 
+              placeholder="e.g. KLA, Google, Intel" 
+              value="" 
+            />
+          </div>
+        </div>
+
+        <!-- Skills Section: Mandatory vs Skills -->
+        <div class="skills-card">
+          <div class="form-group">
+            <div class="label-row">
+              <label for="mandatorySkills" class="label-mandatory">
+                Mandatory Skills
+                <span class="priority-badge-high">Must-Have · Knockout</span>
+              </label>
+            </div>
+            <input 
+              type="text" 
+              id="mandatorySkills" 
+              class="form-control input-mandatory" 
+              placeholder="e.g. C#, .NET Core, SQL (Strict knockout criteria)" 
+              value="C#, .NET Core, Microservices, SQL, Entity Framework" 
+            />
+          </div>
+
+          <div class="form-group" style="margin-top: 10px;">
+            <div class="label-row">
+              <label for="preferredSkills" class="label-preferred">
+                Skills
+                <span class="priority-badge-normal">Preferred · Bonus</span>
+              </label>
+            </div>
+            <input 
+              type="text" 
+              id="preferredSkills" 
+              class="form-control" 
+              placeholder="e.g. Docker, Redis, Azure, CI/CD (Bonus points)" 
+              value="Docker, Redis, Azure, CI/CD" 
+            />
+          </div>
+        </div>
+
+        <!-- Job Description -->
         <div class="form-group">
-          <div class="label-row">
-            <label for="mandatorySkills" class="label-mandatory">
-              Mandatory Skills
-              <span class="priority-badge-high">Must-Have · Knockout</span>
-            </label>
-          </div>
-          <input 
-            type="text" 
-            id="mandatorySkills" 
-            class="form-control input-mandatory" 
-            placeholder="e.g. C#, .NET Core, SQL (Strict knockout criteria)" 
-            value="C#, .NET Core, Microservices, SQL, Entity Framework" 
-          />
-        </div>
-
-        <div class="form-group" style="margin-top: 10px;">
-          <div class="label-row">
-            <label for="preferredSkills" class="label-preferred">
-              Skills
-              <span class="priority-badge-normal">Preferred · Bonus</span>
-            </label>
-          </div>
-          <input 
-            type="text" 
-            id="preferredSkills" 
-            class="form-control" 
-            placeholder="e.g. Docker, Redis, Azure, CI/CD (Bonus points)" 
-            value="Docker, Redis, Azure, CI/CD" 
-          />
-        </div>
-      </div>
-
-      <!-- Strings Field (Within-Search Query Generator) — Hidden until button clicked -->
-      <div class="form-group strings-card" id="stringsSection">
-        <button type="button" id="generateStringBtn" class="btn-generate-string-prominent">
-          <span>⚡ Generate Search Strings</span>
-        </button>
-
-        <div id="stringsFieldContainer" class="strings-field-container hidden">
-          <div class="label-row" style="display: flex; justify-content: space-between; align-items: center; margin-top: 10px; margin-bottom: 4px;">
-            <label for="searchStrings" style="font-weight: 700; color: #0f172a; display: flex; align-items: center; gap: 5px;">
-              <span>Search Query String</span>
-            </label>
-            <button type="button" id="copyStringBtn" class="link-btn copy-btn" title="Copy boolean search string">📋 Copy String</button>
-          </div>
+          <label for="jobDescription">Job Description / Requirements</label>
           <textarea 
-            id="searchStrings" 
-            class="form-control search-string-textarea" 
-            rows="2" 
-            placeholder='Boolean search query'
-            spellcheck="false"
-          ></textarea>
-          <div class="strings-footer-row">
-            <span class="strings-hint">Optimal query for Naukri Resdex / Recruiter</span>
-            <button type="button" id="regenerateStringBtn" class="link-btn regenerate-btn" title="Regenerate using AI">⚡ AI Refine</button>
-          </div>
+            id="jobDescription" 
+            class="form-control text-area-compact" 
+            rows="3" 
+            placeholder="Paste requirements summary..."
+          >We are looking for a Senior .NET Developer with 4+ years of hands-on experience in C#, ASP.NET Core, REST APIs, and microservices architecture. Strong knowledge of PostgreSQL/SQL Server, Docker, and CI/CD pipelines is preferred. Candidates must be available to join within 30 days or less.</textarea>
         </div>
-      </div>
-
-      <!-- Job Description -->
-      <div class="form-group">
-        <label for="jobDescription">Job Description / Requirements</label>
-        <textarea 
-          id="jobDescription" 
-          class="form-control text-area-compact" 
-          rows="3" 
-          placeholder="Paste requirements summary..."
-        >We are looking for a Senior .NET Developer with 4+ years of hands-on experience in C#, ASP.NET Core, REST APIs, and microservices architecture. Strong knowledge of PostgreSQL/SQL Server, Docker, and CI/CD pipelines is preferred. Candidates must be available to join within 30 days or less.</textarea>
-      </div>
-
-      <!-- Action Buttons -->
-      <div class="action-buttons-stack">
-        <button id="deepAuditBtn" class="btn btn-primary">
-          <span class="btn-text">Deep Analyze Opened Profile & Resume</span>
-          <span class="btn-spinner hidden"></span>
-        </button>
-
-        <button id="linkedInAuditBtn" class="btn btn-linkedin" title="Extract and audit candidate profile from LinkedIn Recruiter">
-          <svg class="btn-icon-svg" width="13" height="13" viewBox="0 0 24 24" fill="currentColor">
-            <path d="M19 3a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h14m-.5 15.5v-5.3a3.26 3.26 0 0 0-3.26-3.26c-.85 0-1.84.52-2.28 1.3v-1.11h-2.79v8.37h2.79v-4.93c0-.77.62-1.4 1.39-1.4a1.4 1.4 0 0 1 1.4 1.4v4.93h2.75M6.46 10.9h2.79v8.37H6.46v-8.37M7.86 6.55a1.63 1.63 0 0 0-1.63 1.63c0 .9.73 1.63 1.63 1.63.9 0 1.63-.73 1.63-1.63 0-.9-.73-1.63-1.63-1.63Z"/>
-          </svg>
-          <span class="btn-text">Analyze LinkedIn Recruiter Profile</span>
-          <span class="btn-spinner hidden"></span>
-        </button>
-
-        <button id="evaluateBtn" class="btn btn-evaluate">
-          <span class="btn-text">Evaluate Search Page Cards</span>
-          <span class="btn-spinner hidden"></span>
-        </button>
       </div>
 
       <!-- Status Alert Box -->
       <div id="statusAlert" class="alert hidden"></div>
-
-      <!-- Results Summary Panel (For search page) -->
-      <div id="resultsPanel" class="results-panel hidden">
-        <div class="results-header">Evaluation Summary</div>
-        <div class="stats-grid">
-          <div class="stat-card worth-opening">
-            <div class="stat-number" id="countWorth">0</div>
-            <div class="stat-label">Strong Fit</div>
-          </div>
-          <div class="stat-card maybe">
-            <div class="stat-number" id="countMaybe">0</div>
-            <div class="stat-label">Review</div>
-          </div>
-          <div class="stat-card skip">
-            <div class="stat-number" id="countSkip">0</div>
-            <div class="stat-label">Pass</div>
-          </div>
-        </div>
-      </div>
     </main>
 
     <!-- Footer -->

@@ -51,14 +51,24 @@
   }
 
   function getCandidateCardElements() {
+    // If viewing a candidate profile, NEVER treat right-sidebar recommendations as search results!
+    if (isCandidateProfilePage()) {
+      return [];
+    }
+
     let elements = [];
     for (const selector of CARD_SELECTORS) {
       const found = Array.from(document.querySelectorAll(selector));
       if (found.length > 0) {
-        elements = found.filter(el => {
-          return !found.some(parent => parent !== el && parent.contains(el));
+        // Exclude elements inside sidebars or similar profile sections
+        const filtered = found.filter(el => {
+          const inSidebar = !!el.closest('.right-sidebar, [class*="similar"], aside, [class*="rail"], [class*="sidebar"]');
+          return !inSidebar && !found.some(parent => parent !== el && parent.contains(el));
         });
-        if (elements.length > 0) break;
+        if (filtered.length > 0) {
+          elements = filtered;
+          break;
+        }
       }
     }
     return elements;
@@ -77,10 +87,34 @@
         document.querySelector('.profile-topcard, .profile-body, [data-live-test-component*="topcard"], [data-live-test-component*="profile"], .artdeco-entity-lockup, #profile-content, .talent-profile-view, .candidate-drawer, .core-rail')
       );
     }
-    return !!(
-      document.querySelector('.profile-container, .cand-details, #candidate-details, .resdex-profile, .resume-container, .full-profile-view, [data-page-type="candidate-profile"]') ||
-      (document.querySelector('.work-experience, .experience-sec, [class*="experience"]') && !document.querySelector('.tuple'))
+
+    // 1. Definite profile selectors
+    if (document.querySelector('.profile-container, .cand-details, #candidate-details, .resdex-profile, .resume-container, .full-profile-view, [data-page-type="candidate-profile"], #cv-iframe')) {
+      return true;
+    }
+
+    // 2. Naukri Resdex candidate detail tabs or action buttons
+    const hasCandidateTabs = !!document.querySelector(
+      '.profile-header, .cand-header, [class*="profile-detail"], [class*="attached-cv"], [class*="profile-tabs"], [data-tab="profileDetail"], [data-tab="attachedCv"], [class*="cand-details"]'
     );
+    if (hasCandidateTabs) return true;
+
+    // 3. Candidate action buttons or breadcrumb: "View phone number", "Call candidate", "> 39 profiles found > Candidate"
+    const bodyText = document.body ? document.body.innerText : '';
+    if ((bodyText.includes('Attached CV') && (bodyText.includes('Profile detail') || bodyText.includes('View phone number') || bodyText.includes('Call candidate')))) {
+      return true;
+    }
+
+    if (/profiles\s*found\s*>\s*[A-Za-z]/i.test(bodyText) && (bodyText.includes('Attached CV') || bodyText.includes('Profile detail') || bodyText.includes('Call candidate'))) {
+      return true;
+    }
+
+    // 4. URL path check
+    if (/\/resdex\/profile|\/candidate\/|\/preview\/|\/view-profile/i.test(window.location.pathname) || (window.location.search && /cid=|tupleId=|candidateId=/i.test(window.location.search))) {
+      return true;
+    }
+
+    return false;
   }
 
   function hasAttachedResumeOnPage() {
@@ -479,13 +513,39 @@
     popup.innerHTML = `
       <div class="naukri-ai-ranking-header">
         <span class="naukri-ai-ranking-title">Candidate Rankings (${ranked.length})</span>
-        <button type="button" class="naukri-ai-ranking-close" id="closeRankingPopupBtn">×</button>
+        <div class="naukri-ai-ranking-actions">
+          <button type="button" class="naukri-ai-ranking-btn naukri-ai-ranking-minimize" id="minimizeRankingPopupBtn" title="Minimize">−</button>
+          <button type="button" class="naukri-ai-ranking-btn naukri-ai-ranking-close" id="closeRankingPopupBtn" title="Close">×</button>
+        </div>
       </div>
       <div class="naukri-ai-ranking-subtitle">By match score · Click name to jump to card</div>
       <div class="naukri-ai-ranking-list">${rowsHtml}</div>
     `;
 
     document.body.appendChild(popup);
+
+    // Minimize toggle
+    let isMinimized = false;
+    const minBtn = popup.querySelector('#minimizeRankingPopupBtn');
+    const subTitle = popup.querySelector('.naukri-ai-ranking-subtitle');
+    const list = popup.querySelector('.naukri-ai-ranking-list');
+
+    minBtn.addEventListener('click', () => {
+      isMinimized = !isMinimized;
+      if (isMinimized) {
+        popup.classList.add('is-minimized');
+        minBtn.textContent = '+';
+        minBtn.title = 'Expand';
+        if (subTitle) subTitle.style.display = 'none';
+        if (list) list.style.display = 'none';
+      } else {
+        popup.classList.remove('is-minimized');
+        minBtn.textContent = '−';
+        minBtn.title = 'Minimize';
+        if (subTitle) subTitle.style.display = '';
+        if (list) list.style.display = '';
+      }
+    });
 
     // Close button
     popup.querySelector('#closeRankingPopupBtn').addEventListener('click', () => popup.remove());
@@ -818,6 +878,8 @@
       modal.className = 'naukri-ai-modal-overlay';
       document.body.appendChild(modal);
     }
+    const floatAuditBtn = document.getElementById('naukriAiFloatAuditBtn');
+    if (floatAuditBtn) floatAuditBtn.classList.add('hidden');
 
     const modalTitle = isLinkedIn ? 'LinkedIn Recruiter Evaluation' : 'Candidate Evaluation';
     const auditSubtitle = isLinkedIn ? 'Auditing LinkedIn Recruiter Profile & Resume' : 'Auditing Career Technology Usage & Resume';
@@ -827,12 +889,17 @@
         <div class="naukri-ai-modal-header">
           <div class="naukri-ai-modal-title-wrap">
             <span class="naukri-ai-modal-score">...</span>
-            <div>
+            <div class="naukri-ai-modal-info-block">
               <div class="naukri-ai-modal-name">${modalTitle}</div>
-              <span class="naukri-ai-modal-rec rec-caution">Analyzing with AI...</span>
+              <div class="naukri-ai-modal-tags-row">
+                <span class="naukri-ai-modal-rec rec-caution">Analyzing with AI...</span>
+              </div>
             </div>
           </div>
-          <button type="button" class="naukri-ai-modal-close" id="closeAuditModalBtn">&times;</button>
+          <div class="naukri-ai-modal-header-actions" style="display:flex;align-items:center;gap:6px;">
+            <button type="button" class="naukri-ai-modal-minimize" id="minimizeAuditModalBtn" title="Minimize Report">−</button>
+            <button type="button" class="naukri-ai-modal-close" id="closeAuditModalBtn" title="Close">&times;</button>
+          </div>
         </div>
         <div class="naukri-ai-modal-body" style="padding: 32px; text-align: center; color: #475569;">
           <div style="font-size: 14px; font-weight: 600; color: #0f172a; margin-bottom: 6px;">
@@ -845,7 +912,39 @@
       </div>
     `;
 
-    modal.querySelector('#closeAuditModalBtn').addEventListener('click', () => modal.remove());
+    // Minimize toggle for deep audit modal
+    let isAuditMinimized = false;
+    const minAuditBtn = modal.querySelector('#minimizeAuditModalBtn');
+    const cardEl = modal.querySelector('.naukri-ai-modal-card');
+    const modalBody = modal.querySelector('.naukri-ai-modal-body');
+    const modalFooter = modal.querySelector('.naukri-ai-modal-footer');
+
+    if (minAuditBtn) {
+      minAuditBtn.addEventListener('click', () => {
+        isAuditMinimized = !isAuditMinimized;
+        if (isAuditMinimized) {
+          modal.classList.add('naukri-ai-modal-minimized');
+          if (cardEl) cardEl.classList.add('is-minimized');
+          minAuditBtn.textContent = '+';
+          minAuditBtn.title = 'Expand Report';
+          if (modalBody) modalBody.style.display = 'none';
+          if (modalFooter) modalFooter.style.display = 'none';
+        } else {
+          modal.classList.remove('naukri-ai-modal-minimized');
+          if (cardEl) cardEl.classList.remove('is-minimized');
+          minAuditBtn.textContent = '−';
+          minAuditBtn.title = 'Minimize Report';
+          if (modalBody) modalBody.style.display = '';
+          if (modalFooter) modalFooter.style.display = '';
+        }
+      });
+    }
+
+    modal.querySelector('#closeAuditModalBtn').addEventListener('click', () => {
+      modal.remove();
+      const floatBtn = document.getElementById('naukriAiFloatAuditBtn');
+      if (floatBtn) floatBtn.classList.remove('hidden');
+    });
 
     try {
       let apiKey = explicitApiKey;
@@ -976,7 +1075,7 @@
       : '';
 
     const candLocPill = candidateProfile && candidateProfile.currentLocation && !candidateProfile.currentLocation.toLowerCase().includes('not specified')
-      ? `<span style="background:#f1f5f9;color:#334155;border:1px solid #cbd5e1;padding:4px 10px;border-radius:6px;font-size:13px;font-weight:600;">${candidateProfile.currentLocation}</span>`
+      ? `<span class="canbidate-loc-pill" style="background:#f1f5f9;color:#334155;border:1px solid #cbd5e1;padding:4px 10px;border-radius:6px;font-size:13px;font-weight:600;">${candidateProfile.currentLocation}</span>`
       : '';
 
     // Technology Career Authenticity & Skill Verification (Single Catchy Breakdown)
@@ -1088,21 +1187,22 @@
         <div class="naukri-ai-modal-header">
           <div class="naukri-ai-modal-title-wrap">
             <span class="naukri-ai-modal-score">${score}%</span>
-            <div>
+            <div class="naukri-ai-modal-info-block">
               <div class="naukri-ai-modal-name">
                 ${audit.candidateName || 'Candidate Profile'}
                 ${resumeBadgeHtml}
               </div>
-              <div style="display:flex;align-items:center;gap:6px;margin-top:3px;">
+              <div class="naukri-ai-modal-tags-row" style="display:flex;align-items:center;gap:6px;margin-top:3px;">
                 <span class="naukri-ai-modal-rec ${recClass}">${recLabel}</span>
                 ${candLocPill}
               </div>
             </div>
           </div>
-          <div style="display:flex;align-items:center;gap:10px;">
-            <img src="${chrome.runtime.getURL('icons/brand-mark.png')}" style="height:20px;width:auto;" alt="cAnbIdate">
-            <span style="font-size:13px;font-weight:800;color:#0a1a31;letter-spacing:-0.03em;">c<span style="color:#1c5ce0;font-weight:800;">A</span>nb<span style="color:#1c5ce0;font-weight:800;">I</span>date</span>
-            <button type="button" class="naukri-ai-modal-close" id="closeAuditModalBtn">&times;</button>
+          <div class="naukri-ai-modal-header-actions" style="display:flex;align-items:center;gap:6px;">
+            <img src="${chrome.runtime.getURL('icons/brand-mark.png')}" class="naukri-ai-modal-brand-icon" style="height:20px;width:auto;" alt="cAnbIdate">
+            <span class="naukri-ai-modal-brand-label" style="font-size:13px;font-weight:800;color:#0a1a31;letter-spacing:-0.03em;margin-right:4px;">c<span style="color:#1c5ce0;font-weight:800;">A</span>nb<span style="color:#1c5ce0;font-weight:800;">I</span>date</span>
+            <button type="button" class="naukri-ai-modal-minimize" id="minimizeAuditResultModalBtn" title="Minimize Report">−</button>
+            <button type="button" class="naukri-ai-modal-close" id="closeAuditModalBtn" title="Close">&times;</button>
           </div>
         </div>
 
@@ -1164,10 +1264,52 @@
       </div>
     `;
 
-    modal.querySelector('#closeAuditModalBtn').addEventListener('click', () => modal.remove());
-    modal.querySelector('#dismissAuditModalBtn').addEventListener('click', () => modal.remove());
+    // Minimize toggle for result modal
+    let isAuditMinimized = false;
+    const minAuditBtn = modal.querySelector('#minimizeAuditResultModalBtn');
+    const cardEl = modal.querySelector('.naukri-ai-modal-card');
+    const modalBody = modal.querySelector('.naukri-ai-modal-body');
+    const modalFooter = modal.querySelector('.naukri-ai-modal-footer');
+
+    if (minAuditBtn) {
+      minAuditBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        isAuditMinimized = !isAuditMinimized;
+        if (isAuditMinimized) {
+          modal.classList.add('naukri-ai-modal-minimized');
+          if (cardEl) cardEl.classList.add('is-minimized');
+          minAuditBtn.textContent = '+';
+          minAuditBtn.title = 'Expand Report';
+          if (modalBody) modalBody.style.display = 'none';
+          if (modalFooter) modalFooter.style.display = 'none';
+        } else {
+          modal.classList.remove('naukri-ai-modal-minimized');
+          if (cardEl) cardEl.classList.remove('is-minimized');
+          minAuditBtn.textContent = '−';
+          minAuditBtn.title = 'Minimize Report';
+          if (modalBody) modalBody.style.display = '';
+          if (modalFooter) modalFooter.style.display = '';
+        }
+      });
+    }
+
+    if (cardEl) {
+      cardEl.addEventListener('click', (e) => {
+        if (isAuditMinimized && !e.target.closest('#closeAuditModalBtn') && !e.target.closest('.naukri-ai-modal-close')) {
+          if (minAuditBtn) minAuditBtn.click();
+        }
+      });
+    }
+
+    function cleanupAuditModal() {
+      modal.remove();
+      const floatBtn = document.getElementById('naukriAiFloatAuditBtn');
+      if (floatBtn) floatBtn.classList.remove('hidden');
+    }
+    modal.querySelector('#closeAuditModalBtn').addEventListener('click', cleanupAuditModal);
+    modal.querySelector('#dismissAuditModalBtn').addEventListener('click', cleanupAuditModal);
     modal.addEventListener('click', (e) => {
-      if (e.target === modal) modal.remove();
+      if (e.target === modal && !isAuditMinimized) cleanupAuditModal();
     });
 
     const qDetails = modal.querySelector('#screeningQuestionsDetails');
@@ -1296,64 +1438,557 @@
     }
   }
 
-  // Floating Action Button on Candidate Profile Pages
+  // Floating Action Bar on Candidate Profile Pages (with Profile Switcher Dropdown)
   function injectProfilePageFloatingButton() {
     if (!isCandidateProfilePage() || document.getElementById('naukriAiFloatAuditBtn')) return;
 
     const hasResume = hasAttachedResumeOnPage();
-    const resumeBadgeHtml = hasResume
-      ? `<span class="float-resume-pill"><span class="float-resume-tick">✓</span> Resume detected</span>`
-      : '';
-
     const isLinkedIn = isLinkedInPlatform();
-    const btnLabel = isLinkedIn ? 'Evaluate · LinkedIn' : 'Evaluate';
+    const btnLabel = isLinkedIn ? 'Deep Analyze · LinkedIn' : 'Deep Analyze';
+    const brandIconUrl = chrome.runtime.getURL('icons/brand-mark.png');
 
-    const brandIconImg = `<img src="${chrome.runtime.getURL('icons/brand-mark.png')}" style="height:16px;width:auto;vertical-align:middle;margin-right:5px;filter:invert(1);opacity:0.9;" alt="cAnbIdate">`;
-
-    const floatBtn = document.createElement('button');
-    floatBtn.id = 'naukriAiFloatAuditBtn';
-    floatBtn.className = 'naukri-ai-profile-float-btn';
-    floatBtn.innerHTML = `
-      ${resumeBadgeHtml}
-      ${brandIconImg}
-      <span class="float-btn-label">${btnLabel}</span>
+    const floatBar = document.createElement('div');
+    floatBar.id = 'naukriAiFloatAuditBtn';
+    floatBar.className = 'canbidate-page-bar canbidate-profile-float-bar';
+    floatBar.innerHTML = `
+      <div class="canbidate-page-bar-brand">
+        <img src="${brandIconUrl}" class="canbidate-page-bar-logo" alt="cAnbIdate" />
+        <span class="canbidate-page-bar-title">c<span class="brand-hi">Anb</span>Idate</span>
+      </div>
+      <div class="canbidate-page-controls">
+        <div class="canbidate-page-profile-wrap">
+          <label for="cAnbIdateFloatProfileSelect" class="canbidate-page-label">Profile:</label>
+          <select id="cAnbIdateFloatProfileSelect" class="canbidate-page-profile-select" title="Switch target profile to audit candidate against">
+            <option>Loading profiles...</option>
+          </select>
+        </div>
+        ${hasResume ? '<span class="float-resume-pill"><span class="float-resume-tick">✓</span> Resume detected</span>' : ''}
+        <button id="cAnbIdateFloatAuditTriggerBtn" class="canbidate-page-eval-btn" type="button" title="Run deep AI analysis on this candidate and attached resume">
+          <span class="canbidate-page-spinner hidden"></span>
+          <span class="float-btn-label">${btnLabel}</span>
+        </button>
+      </div>
     `;
-    floatBtn.title = isLinkedIn
-      ? 'Evaluate candidate experience and resume from LinkedIn Recruiter'
-      : 'Deeply evaluate candidate experience and skills against requirements';
 
-    floatBtn.addEventListener('click', () => {
-      chrome.storage.local.get([
-        'naukri_api_url',
-        'naukri_gemini_api_key',
-        'naukri_job_title',
-        'naukri_target_location',
-        'naukri_target_company',
-        'naukri_mandatory_skills',
-        'naukri_preferred_skills',
-        'naukri_max_notice',
-        'naukri_job_desc'
-      ], (res) => {
-        const apiUrl = res.naukri_api_url || 'http://localhost:5000';
-        const apiKey = res.naukri_gemini_api_key || '';
-        const jobDescription = {
-          title: res.naukri_job_title || 'Target Role',
-          location: res.naukri_target_location || '',
-          targetCompany: res.naukri_target_company || '',
-          rawText: res.naukri_job_desc || 'Software Engineer',
-          mandatorySkills: (res.naukri_mandatory_skills || '').split(',').map(s => s.trim()).filter(Boolean),
-          preferredSkills: (res.naukri_preferred_skills || '').split(',').map(s => s.trim()).filter(Boolean),
-          maxNoticePeriodDays: parseInt(res.naukri_max_notice, 10) || 30
-        };
-        runDeepProfileAudit(apiUrl, jobDescription, apiKey, isLinkedIn ? 'linkedin_recruiter' : 'naukri');
-      });
+    const selectEl = floatBar.querySelector('#cAnbIdateFloatProfileSelect');
+    const auditBtn = floatBar.querySelector('#cAnbIdateFloatAuditTriggerBtn');
+
+    // Populate profile dropdown
+    chrome.storage.local.get(['naukri_profiles', 'naukri_active_profile_id'], (res) => {
+      populatePageProfileDropdown(selectEl, res.naukri_profiles || [], res.naukri_active_profile_id || '');
     });
 
-    document.body.appendChild(floatBtn);
+    selectEl.addEventListener('change', async (e) => {
+      const selectedId = e.target.value;
+      const res = await new Promise(r => chrome.storage.local.get(['naukri_profiles'], r));
+      const profiles = res.naukri_profiles || [];
+      const found = profiles.find(p => p.id === selectedId);
+      if (found) {
+        await chrome.storage.local.set({
+          naukri_active_profile_id: found.id,
+          naukri_job_title: found.jobTitle || '',
+          naukri_target_location: found.targetLocation || '',
+          naukri_target_company: found.targetCompany || '',
+          naukri_mandatory_skills: found.mandatorySkills || '',
+          naukri_preferred_skills: found.preferredSkills || '',
+          naukri_max_notice: found.maxNoticePeriod || '',
+          naukri_job_desc: found.jobDescription || ''
+        });
+        showToastNotification(`Switched audit target to: ${found.name}`, 'info');
+      }
+    });
+
+    auditBtn.addEventListener('click', async () => {
+      const spinner = auditBtn.querySelector('.canbidate-page-spinner');
+      const textSpan = auditBtn.querySelector('.float-btn-label');
+      auditBtn.disabled = true;
+      if (spinner) spinner.classList.remove('hidden');
+      if (textSpan) textSpan.textContent = 'Auditing Candidate...';
+
+      try {
+        const storageData = await new Promise(r => chrome.storage.local.get([
+          'naukri_profiles',
+          'naukri_active_profile_id',
+          'naukri_api_url',
+          'naukri_gemini_api_key',
+          'naukri_job_title',
+          'naukri_target_location',
+          'naukri_target_company',
+          'naukri_mandatory_skills',
+          'naukri_preferred_skills',
+          'naukri_max_notice',
+          'naukri_job_desc'
+        ], r));
+
+        const profiles = storageData.naukri_profiles || [];
+        const activeProfileId = selectEl.value || storageData.naukri_active_profile_id;
+        let activeProfile = profiles.find(p => p.id === activeProfileId);
+        if (!activeProfile) {
+          activeProfile = {
+            jobTitle: storageData.naukri_job_title || 'Target Role',
+            targetLocation: storageData.naukri_target_location || '',
+            targetCompany: storageData.naukri_target_company || '',
+            mandatorySkills: storageData.naukri_mandatory_skills || '',
+            preferredSkills: storageData.naukri_preferred_skills || '',
+            maxNoticePeriod: storageData.naukri_max_notice || 30,
+            jobDescription: storageData.naukri_job_desc || 'Software Engineer'
+          };
+        }
+
+        const apiUrl = storageData.naukri_api_url || 'http://localhost:5000';
+        const apiKey = storageData.naukri_gemini_api_key || '';
+        const jobDescription = {
+          title: activeProfile.jobTitle || 'Target Role',
+          location: activeProfile.targetLocation || '',
+          targetCompany: activeProfile.targetCompany || '',
+          rawText: activeProfile.jobDescription || 'Software Engineer',
+          mandatorySkills: (activeProfile.mandatorySkills || '').split(',').map(s => s.trim()).filter(Boolean),
+          preferredSkills: (activeProfile.preferredSkills || '').split(',').map(s => s.trim()).filter(Boolean),
+          maxNoticePeriodDays: parseInt(activeProfile.maxNoticePeriod, 10) || 30
+        };
+
+        runDeepProfileAudit(apiUrl, jobDescription, apiKey, isLinkedIn ? 'linkedin_recruiter' : 'naukri');
+      } finally {
+        auditBtn.disabled = false;
+        if (spinner) spinner.classList.add('hidden');
+        if (textSpan) textSpan.textContent = btnLabel;
+      }
+    });
+
+    document.body.appendChild(floatBar);
   }
 
-  if (isCandidateProfilePage()) {
-    injectProfilePageFloatingButton();
+  // Toast notification for in-page status messages
+  function showToastNotification(message, type = 'info') {
+    let toast = document.getElementById('canbidatePageToast');
+    if (!toast) {
+      toast = document.createElement('div');
+      toast.id = 'canbidatePageToast';
+      toast.className = 'canbidate-page-toast';
+      document.body.appendChild(toast);
+    }
+    toast.className = `canbidate-page-toast show toast-${type}`;
+    toast.textContent = message;
+    clearTimeout(toast._timeout);
+    toast._timeout = setTimeout(() => {
+      toast.className = 'canbidate-page-toast';
+    }, 3800);
+  }
+
+  function populatePageProfileDropdown(selectEl, profiles, activeProfileId) {
+    if (!selectEl) return;
+    selectEl.innerHTML = '';
+
+    if (!profiles || profiles.length === 0) {
+      const opt = document.createElement('option');
+      opt.value = 'default';
+      opt.textContent = 'Default Profile';
+      selectEl.appendChild(opt);
+      return;
+    }
+
+    profiles.forEach(p => {
+      const opt = document.createElement('option');
+      opt.value = p.id;
+      opt.textContent = p.name || 'Untitled Profile';
+      if (p.id === activeProfileId) {
+        opt.selected = true;
+      }
+      selectEl.appendChild(opt);
+    });
+  }
+
+  async function runSearchPageEvaluation() {
+    const evalBtn = document.getElementById('cAnbIdatePageEvalBtn');
+    const selectEl = document.getElementById('cAnbIdatePageProfileSelect');
+
+    const cardElements = getCandidateCardElements();
+    if (cardElements.length === 0) {
+      showToastNotification('No candidate cards found on this page.', 'warn');
+      return;
+    }
+
+    const storageData = await new Promise(r => chrome.storage.local.get([
+      'naukri_profiles',
+      'naukri_active_profile_id',
+      'naukri_api_url',
+      'naukri_gemini_api_key',
+      'naukri_job_title',
+      'naukri_target_location',
+      'naukri_target_company',
+      'naukri_mandatory_skills',
+      'naukri_preferred_skills',
+      'naukri_max_notice',
+      'naukri_job_desc'
+    ], r));
+
+    const profiles = storageData.naukri_profiles || [];
+    const activeProfileId = (selectEl && selectEl.value) || storageData.naukri_active_profile_id;
+    let activeProfile = profiles.find(p => p.id === activeProfileId);
+
+    if (!activeProfile) {
+      activeProfile = {
+        name: 'Default',
+        jobTitle: storageData.naukri_job_title || 'Target Role',
+        targetLocation: storageData.naukri_target_location || '',
+        targetCompany: storageData.naukri_target_company || '',
+        mandatorySkills: storageData.naukri_mandatory_skills || '',
+        preferredSkills: storageData.naukri_preferred_skills || '',
+        maxNoticePeriod: storageData.naukri_max_notice || 0,
+        jobDescription: storageData.naukri_job_desc || ''
+      };
+    }
+
+    const rawJd = (activeProfile.jobDescription || '').trim();
+    if (!rawJd) {
+      showToastNotification('Please configure Requirements in the cAnbIdate extension first.', 'warn');
+      return;
+    }
+
+    const apiUrl = (storageData.naukri_api_url || 'http://localhost:5000').replace(/\/+$/, '');
+    const apiKey = storageData.naukri_gemini_api_key || '';
+
+    if (evalBtn) {
+      evalBtn.disabled = true;
+      const spinner = evalBtn.querySelector('.canbidate-page-spinner');
+      if (spinner) spinner.classList.remove('hidden');
+      const label = evalBtn.querySelector('.canbidate-page-btn-text');
+      if (label) label.textContent = 'Evaluating...';
+    }
+
+    try {
+      const scrapeRes = scrapeAllCandidateCards();
+      if (!scrapeRes.candidates || scrapeRes.candidates.length === 0) {
+        showToastNotification('No candidate cards found to evaluate.', 'warn');
+        return;
+      }
+
+      showToastNotification(`Analyzing ${scrapeRes.candidates.length} cards with "${activeProfile.name || 'Profile'}"...`, 'info');
+
+      const mandatorySkills = (typeof activeProfile.mandatorySkills === 'string'
+        ? activeProfile.mandatorySkills.split(',')
+        : (activeProfile.mandatorySkills || []))
+        .map(s => s.trim())
+        .filter(Boolean);
+
+      const preferredSkills = (typeof activeProfile.preferredSkills === 'string'
+        ? activeProfile.preferredSkills.split(',')
+        : (activeProfile.preferredSkills || []))
+        .map(s => s.trim())
+        .filter(Boolean);
+
+      const requestPayload = {
+        jobDescription: {
+          title: activeProfile.jobTitle || 'Role',
+          location: activeProfile.targetLocation || '',
+          targetCompany: activeProfile.targetCompany || '',
+          rawText: activeProfile.jobDescription,
+          mandatorySkills: mandatorySkills,
+          preferredSkills: preferredSkills,
+          maxNoticePeriodDays: parseInt(activeProfile.maxNoticePeriod, 10) || 0
+        },
+        candidates: scrapeRes.candidates
+      };
+
+      const headers = {};
+      if (apiKey) headers['X-Gemini-Api-Key'] = apiKey;
+
+      const responseData = await callApiThroughExtension(`${apiUrl}/api/evaluate`, requestPayload, headers);
+      const evaluations = responseData.evaluations || responseData;
+
+      if (!Array.isArray(evaluations)) {
+        throw new Error('API returned invalid evaluations format.');
+      }
+
+      cachedTargetLocation = activeProfile.targetLocation || '';
+      cachedTargetCompany = activeProfile.targetCompany || '';
+
+      const injected = renderCardEvaluations(evaluations, activeProfile.targetLocation, activeProfile.targetCompany);
+      showToastNotification(`Evaluated ${injected} candidate cards!`, 'success');
+
+      if (evalBtn) {
+        const label = evalBtn.querySelector('.canbidate-page-btn-text');
+        if (label) label.textContent = `✓ Evaluated (${injected})`;
+        setTimeout(() => {
+          if (label) label.textContent = 'Evaluate';
+        }, 3500);
+      }
+    } catch (err) {
+      console.error('[cAnbIdate Search Page Evaluation Error]', err);
+      showToastNotification(`Evaluation error: ${err.message || 'API request failed'}`, 'error');
+    } finally {
+      if (evalBtn) {
+        evalBtn.disabled = false;
+        const spinner = evalBtn.querySelector('.canbidate-page-spinner');
+        if (spinner) spinner.classList.add('hidden');
+        const label = evalBtn.querySelector('.canbidate-page-btn-text');
+        if (label && label.textContent === 'Evaluating...') {
+          label.textContent = 'Evaluate';
+        }
+      }
+    }
+  }
+
+  function injectSearchPageControlBar() {
+    if (isCandidateProfilePage()) return;
+    const cards = getCandidateCardElements();
+    if (cards.length === 0) return;
+
+    let bar = document.getElementById('cAnbIdatePageBar');
+    if (bar) {
+      const countEl = document.getElementById('cAnbIdatePageCardCount');
+      if (countEl) countEl.textContent = `${cards.length} cards`;
+      return;
+    }
+
+    const brandIconUrl = chrome.runtime.getURL('icons/brand-mark.png');
+
+    bar = document.createElement('div');
+    bar.id = 'cAnbIdatePageBar';
+    bar.className = 'canbidate-page-bar';
+    bar.innerHTML = `
+      <div class="canbidate-page-bar-brand" title="cAnbIdate Matcher">
+        <img src="${brandIconUrl}" class="canbidate-page-bar-logo" alt="cAnbIdate" />
+        <span class="canbidate-page-bar-title">c<span class="brand-hi">Anb</span>Idate</span>
+      </div>
+      <select id="cAnbIdatePageProfileSelect" class="canbidate-page-profile-select" title="Active Search Profile">
+        <option>Loading...</option>
+      </select>
+      <span id="cAnbIdatePageCardCount" class="canbidate-page-count-pill" title="Candidate cards detected on this page">${cards.length} cards</span>
+      <button id="cAnbIdatePageEvalBtn" class="canbidate-page-eval-btn" type="button" title="Evaluate search page cards with selected profile">
+        <span class="canbidate-page-spinner hidden"></span>
+        <span class="canbidate-page-btn-text">Evaluate</span>
+      </button>
+    `;
+
+    document.body.appendChild(bar);
+
+    const selectEl = bar.querySelector('#cAnbIdatePageProfileSelect');
+    const evalBtn = bar.querySelector('#cAnbIdatePageEvalBtn');
+
+    // Populate profile select
+    chrome.storage.local.get(['naukri_profiles', 'naukri_active_profile_id'], (res) => {
+      populatePageProfileDropdown(selectEl, res.naukri_profiles || [], res.naukri_active_profile_id || '');
+    });
+
+    // Handle profile selection change
+    selectEl.addEventListener('change', async (e) => {
+      const selectedId = e.target.value;
+      const res = await new Promise(r => chrome.storage.local.get(['naukri_profiles'], r));
+      const profiles = res.naukri_profiles || [];
+      const found = profiles.find(p => p.id === selectedId);
+      if (found) {
+        await chrome.storage.local.set({
+          naukri_active_profile_id: found.id,
+          naukri_job_title: found.jobTitle || '',
+          naukri_target_location: found.targetLocation || '',
+          naukri_target_company: found.targetCompany || '',
+          naukri_mandatory_skills: found.mandatorySkills || '',
+          naukri_preferred_skills: found.preferredSkills || '',
+          naukri_search_strings: found.searchStrings || '',
+          naukri_max_notice: found.maxNoticePeriod || '',
+          naukri_job_desc: found.jobDescription || ''
+        });
+        cachedTargetLocation = found.targetLocation || '';
+        cachedTargetCompany = found.targetCompany || '';
+        showToastNotification(`Profile switched to: ${found.name}`, 'info');
+      }
+    });
+
+    // Handle Evaluate click
+    evalBtn.addEventListener('click', () => {
+      runSearchPageEvaluation();
+    });
+  }
+
+  // Deep Audit section bar injected directly on candidate profile pages
+  function injectProfilePageDeepAuditSection() {
+    if (!isCandidateProfilePage() || document.getElementById('cAnbIdateSectionAuditBar')) return;
+
+    // Find candidate header/details container on Naukri or LinkedIn
+    const container = document.querySelector(
+      '.profile-header, #candidate-details, .cand-details, .profile-container, .resdex-profile, .full-profile-view, [data-page-type="candidate-profile"], .profile-topcard, #profile-content, .talent-profile-view, .candidate-drawer'
+    );
+    if (!container) return;
+
+    const brandIconUrl = chrome.runtime.getURL('icons/brand-mark.png');
+    const hasResume = hasAttachedResumeOnPage();
+    const isLinkedIn = isLinkedInPlatform();
+
+    const auditBar = document.createElement('div');
+    auditBar.id = 'cAnbIdateSectionAuditBar';
+    auditBar.className = 'canbidate-section-audit-bar';
+    auditBar.innerHTML = `
+      <div class="section-audit-left">
+        <div class="section-audit-brand">
+          <img src="${brandIconUrl}" class="section-audit-logo" alt="cAnbIdate" />
+          <div class="section-audit-text-wrap">
+            <div class="section-audit-title">c<span class="brand-hi">Anb</span>Idate Deep Audit</div>
+            <div class="section-audit-sub">AI Match &amp; Resume Intelligence</div>
+          </div>
+        </div>
+      </div>
+      <div class="section-audit-right">
+        <div class="section-audit-select-wrap">
+          <label for="cAnbIdateSectionProfileSelect" class="section-audit-label">Target Profile:</label>
+          <select id="cAnbIdateSectionProfileSelect" class="canbidate-page-profile-select" title="Select role profile to audit candidate against">
+            <option>Loading profiles...</option>
+          </select>
+        </div>
+        ${hasResume ? '<span class="section-resume-pill"><span class="float-resume-tick">✓</span> Resume detected</span>' : ''}
+        <button id="cAnbIdateSectionAuditBtn" class="canbidate-section-audit-btn" type="button">
+          <span class="canbidate-page-spinner hidden"></span>
+          <span class="section-audit-btn-text">${isLinkedIn ? 'Deep Analyze · LinkedIn' : 'Deep Analyze Candidate & Resume'}</span>
+        </button>
+      </div>
+    `;
+
+    if (container.classList.contains('profile-header')) {
+      container.parentNode.insertBefore(auditBar, container);
+    } else {
+      container.insertBefore(auditBar, container.firstChild);
+    }
+
+    const selectEl = auditBar.querySelector('#cAnbIdateSectionProfileSelect');
+    const auditBtn = auditBar.querySelector('#cAnbIdateSectionAuditBtn');
+
+    // Populate profile select
+    chrome.storage.local.get(['naukri_profiles', 'naukri_active_profile_id'], (res) => {
+      populatePageProfileDropdown(selectEl, res.naukri_profiles || [], res.naukri_active_profile_id || '');
+    });
+
+    selectEl.addEventListener('change', async (e) => {
+      const selectedId = e.target.value;
+      const res = await new Promise(r => chrome.storage.local.get(['naukri_profiles'], r));
+      const profiles = res.naukri_profiles || [];
+      const found = profiles.find(p => p.id === selectedId);
+      if (found) {
+        await chrome.storage.local.set({
+          naukri_active_profile_id: found.id,
+          naukri_job_title: found.jobTitle || '',
+          naukri_target_location: found.targetLocation || '',
+          naukri_target_company: found.targetCompany || '',
+          naukri_mandatory_skills: found.mandatorySkills || '',
+          naukri_preferred_skills: found.preferredSkills || '',
+          naukri_max_notice: found.maxNoticePeriod || '',
+          naukri_job_desc: found.jobDescription || ''
+        });
+        showToastNotification(`Switched audit target to: ${found.name}`, 'info');
+      }
+    });
+
+    auditBtn.addEventListener('click', async () => {
+      const spinner = auditBtn.querySelector('.canbidate-page-spinner');
+      const textSpan = auditBtn.querySelector('.section-audit-btn-text');
+      auditBtn.disabled = true;
+      if (spinner) spinner.classList.remove('hidden');
+      if (textSpan) textSpan.textContent = 'Auditing Candidate...';
+
+      try {
+        const storageData = await new Promise(r => chrome.storage.local.get([
+          'naukri_profiles',
+          'naukri_active_profile_id',
+          'naukri_api_url',
+          'naukri_gemini_api_key',
+          'naukri_job_title',
+          'naukri_target_location',
+          'naukri_target_company',
+          'naukri_mandatory_skills',
+          'naukri_preferred_skills',
+          'naukri_max_notice',
+          'naukri_job_desc'
+        ], r));
+
+        const profiles = storageData.naukri_profiles || [];
+        const activeProfileId = selectEl.value || storageData.naukri_active_profile_id;
+        let activeProfile = profiles.find(p => p.id === activeProfileId);
+        if (!activeProfile) {
+          activeProfile = {
+            jobTitle: storageData.naukri_job_title || 'Target Role',
+            targetLocation: storageData.naukri_target_location || '',
+            targetCompany: storageData.naukri_target_company || '',
+            mandatorySkills: storageData.naukri_mandatory_skills || '',
+            preferredSkills: storageData.naukri_preferred_skills || '',
+            maxNoticePeriod: storageData.naukri_max_notice || 30,
+            jobDescription: storageData.naukri_job_desc || 'Software Engineer'
+          };
+        }
+
+        const apiUrl = storageData.naukri_api_url || 'http://localhost:5000';
+        const apiKey = storageData.naukri_gemini_api_key || '';
+        const jobDescription = {
+          title: activeProfile.jobTitle || 'Target Role',
+          location: activeProfile.targetLocation || '',
+          targetCompany: activeProfile.targetCompany || '',
+          rawText: activeProfile.jobDescription || 'Software Engineer',
+          mandatorySkills: (activeProfile.mandatorySkills || '').split(',').map(s => s.trim()).filter(Boolean),
+          preferredSkills: (activeProfile.preferredSkills || '').split(',').map(s => s.trim()).filter(Boolean),
+          maxNoticePeriodDays: parseInt(activeProfile.maxNoticePeriod, 10) || 30
+        };
+
+        runDeepProfileAudit(apiUrl, jobDescription, apiKey, isLinkedIn ? 'linkedin_recruiter' : 'naukri');
+      } finally {
+        auditBtn.disabled = false;
+        if (spinner) spinner.classList.add('hidden');
+        if (textSpan) textSpan.textContent = isLinkedIn ? 'Deep Analyze · LinkedIn' : 'Deep Analyze Candidate & Resume';
+      }
+    });
+  }
+
+  // Listen for storage changes to sync dropdown in real-time
+  try {
+    chrome.storage.onChanged.addListener((changes, area) => {
+      if (area === 'local' && (changes.naukri_profiles || changes.naukri_active_profile_id)) {
+        chrome.storage.local.get(['naukri_profiles', 'naukri_active_profile_id'], (res) => {
+          const select = document.getElementById('cAnbIdatePageProfileSelect');
+          if (select) {
+            populatePageProfileDropdown(select, res.naukri_profiles || [], res.naukri_active_profile_id || '');
+          }
+          const sectionSelect = document.getElementById('cAnbIdateSectionProfileSelect');
+          if (sectionSelect) {
+            populatePageProfileDropdown(sectionSelect, res.naukri_profiles || [], res.naukri_active_profile_id || '');
+          }
+          const floatSelect = document.getElementById('cAnbIdateFloatProfileSelect');
+          if (floatSelect) {
+            populatePageProfileDropdown(floatSelect, res.naukri_profiles || [], res.naukri_active_profile_id || '');
+          }
+        });
+      }
+    });
+  } catch (e) {}
+
+  function checkAndInjectPageControls() {
+    if (isCandidateProfilePage()) {
+      const existingBar = document.getElementById('cAnbIdatePageBar');
+      if (existingBar) existingBar.remove();
+      injectProfilePageDeepAuditSection();
+      injectProfilePageFloatingButton();
+    } else {
+      const existingAuditBar = document.getElementById('cAnbIdateSectionAuditBar');
+      if (existingAuditBar) existingAuditBar.remove();
+      const existingFloat = document.getElementById('naukriAiFloatAuditBtn');
+      if (existingFloat) existingFloat.remove();
+      const cards = getCandidateCardElements();
+      if (cards.length > 0) {
+        injectSearchPageControlBar();
+      } else {
+        const existingBar = document.getElementById('cAnbIdatePageBar');
+        if (existingBar) existingBar.remove();
+      }
+    }
+  }
+
+  // Initial injection check
+  checkAndInjectPageControls();
+
+  // Throttled observer for dynamic page changes
+  let mutationThrottleTimer = null;
+  const pageObserver = new MutationObserver(() => {
+    if (mutationThrottleTimer) clearTimeout(mutationThrottleTimer);
+    mutationThrottleTimer = setTimeout(checkAndInjectPageControls, 500);
+  });
+  if (document.body) {
+    pageObserver.observe(document.body, { childList: true, subtree: true });
   }
 
   // ==========================================
