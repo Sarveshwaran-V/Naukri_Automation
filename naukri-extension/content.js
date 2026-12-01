@@ -1438,7 +1438,165 @@
     }
   }
 
-  // Floating Action Bar on Candidate Profile Pages (with Profile Switcher Dropdown)
+  // SVG Icons for crisp, pleasant floating bar UI
+  const SVG_BRIEFCASE = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 7V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v2"/></svg>';
+  const SVG_CHEVRON = '<svg class="canbidate-picker-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>';
+  const SVG_CHECK = '<svg class="canbidate-picker-check" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>';
+  const SVG_SPARKLE = '<svg class="canbidate-btn-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z"/></svg>';
+
+  function escapePickerHtml(str) {
+    return String(str || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  function formatProfileMeta(profile) {
+    const parts = [];
+    if (profile.targetLocation) parts.push(profile.targetLocation);
+    if (profile.maxNoticePeriod) parts.push(`${profile.maxNoticePeriod}d notice`);
+    if (profile.mandatorySkills) {
+      const skills = profile.mandatorySkills.split(',').map(s => s.trim()).filter(Boolean).slice(0, 2);
+      if (skills.length > 0) parts.push(skills.join(', '));
+    }
+    return parts.join(' · ') || 'Target role profile';
+  }
+
+  function closeAllCustomPickers(exceptPicker = null) {
+    document.querySelectorAll('.canbidate-picker.is-open').forEach(p => {
+      if (p !== exceptPicker) {
+        p.classList.remove('is-open');
+        const trig = p.querySelector('.canbidate-picker-trigger');
+        if (trig) trig.setAttribute('aria-expanded', 'false');
+      }
+    });
+  }
+
+  if (!window.__canbidatePickerGlobalBound) {
+    window.__canbidatePickerGlobalBound = true;
+    document.addEventListener('click', (e) => {
+      if (!e.target.closest('.canbidate-picker')) {
+        closeAllCustomPickers();
+      }
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        closeAllCustomPickers();
+      }
+    });
+  }
+
+  /**
+   * Renders & binds a custom, non-janky profile switcher popover
+   * @param {HTMLElement} mountEl - Container element with id (e.g. #cAnbIdatePageProfileSelect)
+   * @param {Object} opts - { direction: 'up'|'down', onSelect: (profile) => void }
+   */
+  function initCustomProfilePicker(mountEl, opts = {}) {
+    if (!mountEl) return;
+    const direction = opts.direction || 'up';
+    mountEl.className = `canbidate-picker canbidate-picker--${direction}`;
+    mountEl.innerHTML = `
+      <button type="button" class="canbidate-picker-trigger" aria-haspopup="listbox" aria-expanded="false" title="Switch target role profile">
+        <span class="canbidate-picker-icon">${SVG_BRIEFCASE}</span>
+        <span class="canbidate-picker-label">Loading...</span>
+        ${SVG_CHEVRON}
+      </button>
+      <div class="canbidate-picker-menu" role="listbox">
+        <div class="canbidate-picker-menu-header">Target Role Profile</div>
+        <div class="canbidate-picker-list"></div>
+      </div>
+    `;
+
+    const trigger = mountEl.querySelector('.canbidate-picker-trigger');
+    trigger.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const willOpen = !mountEl.classList.contains('is-open');
+      closeAllCustomPickers(mountEl);
+      mountEl.classList.toggle('is-open', willOpen);
+      trigger.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
+    });
+
+    mountEl._onProfileSelect = opts.onSelect || null;
+  }
+
+  function populatePageProfileDropdown(pickerEl, profiles, activeProfileId) {
+    if (!pickerEl) return;
+    const labelEl = pickerEl.querySelector('.canbidate-picker-label');
+    const listEl = pickerEl.querySelector('.canbidate-picker-list');
+    if (!labelEl || !listEl) return;
+
+    listEl.innerHTML = '';
+
+    if (!profiles || profiles.length === 0) {
+      pickerEl.dataset.value = 'default';
+      labelEl.textContent = 'Default Profile';
+      const item = document.createElement('button');
+      item.type = 'button';
+      item.className = 'canbidate-picker-item is-selected';
+      item.innerHTML = `
+        <div class="canbidate-picker-item-text">
+          <div class="canbidate-picker-item-name">Default Profile</div>
+          <div class="canbidate-picker-item-meta">Configure profiles in extension</div>
+        </div>
+        ${SVG_CHECK}
+      `;
+      listEl.appendChild(item);
+      return;
+    }
+
+    const activeProfile = profiles.find(p => p.id === activeProfileId) || profiles[0];
+    pickerEl.dataset.value = activeProfile.id;
+    labelEl.textContent = activeProfile.name || 'Untitled Profile';
+
+    profiles.forEach(p => {
+      const isSelected = p.id === activeProfile.id;
+      const item = document.createElement('button');
+      item.type = 'button';
+      item.role = 'option';
+      item.setAttribute('aria-selected', isSelected ? 'true' : 'false');
+      item.className = `canbidate-picker-item ${isSelected ? 'is-selected' : ''}`;
+      item.innerHTML = `
+        <div class="canbidate-picker-item-text">
+          <div class="canbidate-picker-item-name">${escapePickerHtml(p.name || 'Untitled Profile')}</div>
+          <div class="canbidate-picker-item-meta">${escapePickerHtml(formatProfileMeta(p))}</div>
+        </div>
+        ${isSelected ? SVG_CHECK : ''}
+      `;
+      item.addEventListener('click', async (e) => {
+        e.stopPropagation();
+        closeAllCustomPickers();
+        if (p.id === pickerEl.dataset.value) return;
+
+        pickerEl.dataset.value = p.id;
+        labelEl.textContent = p.name || 'Untitled Profile';
+        populatePageProfileDropdown(pickerEl, profiles, p.id);
+
+        await chrome.storage.local.set({
+          naukri_active_profile_id: p.id,
+          naukri_job_title: p.jobTitle || '',
+          naukri_target_location: p.targetLocation || '',
+          naukri_target_company: p.targetCompany || '',
+          naukri_mandatory_skills: p.mandatorySkills || '',
+          naukri_preferred_skills: p.preferredSkills || '',
+          naukri_search_strings: p.searchStrings || '',
+          naukri_max_notice: p.maxNoticePeriod || '',
+          naukri_job_desc: p.jobDescription || ''
+        });
+        cachedTargetLocation = p.targetLocation || '';
+        cachedTargetCompany = p.targetCompany || '';
+
+        if (typeof pickerEl._onProfileSelect === 'function') {
+          pickerEl._onProfileSelect(p);
+        } else {
+          showToastNotification(`Switched profile to: ${p.name}`, 'info');
+        }
+      });
+      listEl.appendChild(item);
+    });
+  }
+
+  // Floating Action Bar on Candidate Profile Pages (with Custom Profile Switcher)
   function injectProfilePageFloatingButton() {
     if (!isCandidateProfilePage() || document.getElementById('naukriAiFloatAuditBtn')) return;
 
@@ -1451,59 +1609,41 @@
     floatBar.id = 'naukriAiFloatAuditBtn';
     floatBar.className = 'canbidate-page-bar canbidate-profile-float-bar';
     floatBar.innerHTML = `
-      <div class="canbidate-page-bar-brand">
+      <div class="canbidate-page-bar-brand" title="cAnbIdate Talent Intelligence">
         <img src="${brandIconUrl}" class="canbidate-page-bar-logo" alt="cAnbIdate" />
         <span class="canbidate-page-bar-title">c<span class="brand-hi">Anb</span>Idate</span>
       </div>
-      <div class="canbidate-page-controls">
-        <div class="canbidate-page-profile-wrap">
-          <label for="cAnbIdateFloatProfileSelect" class="canbidate-page-label">Profile:</label>
-          <select id="cAnbIdateFloatProfileSelect" class="canbidate-page-profile-select" title="Switch target profile to audit candidate against">
-            <option>Loading profiles...</option>
-          </select>
-        </div>
-        ${hasResume ? '<span class="float-resume-pill"><span class="float-resume-tick">✓</span> Resume detected</span>' : ''}
-        <button id="cAnbIdateFloatAuditTriggerBtn" class="canbidate-page-eval-btn" type="button" title="Run deep AI analysis on this candidate and attached resume">
-          <span class="canbidate-page-spinner hidden"></span>
-          <span class="float-btn-label">${btnLabel}</span>
-        </button>
-      </div>
+      <div id="cAnbIdateFloatProfileSelect"></div>
+      ${hasResume ? '<span class="float-resume-pill" title="Attached resume detected"><span class="float-resume-tick">✓</span> Resume</span>' : ''}
+      <button id="cAnbIdateFloatAuditTriggerBtn" class="canbidate-page-eval-btn" type="button" title="Run deep AI analysis on this candidate and attached resume">
+        <span class="canbidate-page-spinner hidden"></span>
+        ${SVG_SPARKLE}
+        <span class="float-btn-label">${btnLabel}</span>
+      </button>
     `;
 
-    const selectEl = floatBar.querySelector('#cAnbIdateFloatProfileSelect');
+    const pickerEl = floatBar.querySelector('#cAnbIdateFloatProfileSelect');
     const auditBtn = floatBar.querySelector('#cAnbIdateFloatAuditTriggerBtn');
 
-    // Populate profile dropdown
-    chrome.storage.local.get(['naukri_profiles', 'naukri_active_profile_id'], (res) => {
-      populatePageProfileDropdown(selectEl, res.naukri_profiles || [], res.naukri_active_profile_id || '');
-    });
-
-    selectEl.addEventListener('change', async (e) => {
-      const selectedId = e.target.value;
-      const res = await new Promise(r => chrome.storage.local.get(['naukri_profiles'], r));
-      const profiles = res.naukri_profiles || [];
-      const found = profiles.find(p => p.id === selectedId);
-      if (found) {
-        await chrome.storage.local.set({
-          naukri_active_profile_id: found.id,
-          naukri_job_title: found.jobTitle || '',
-          naukri_target_location: found.targetLocation || '',
-          naukri_target_company: found.targetCompany || '',
-          naukri_mandatory_skills: found.mandatorySkills || '',
-          naukri_preferred_skills: found.preferredSkills || '',
-          naukri_max_notice: found.maxNoticePeriod || '',
-          naukri_job_desc: found.jobDescription || ''
-        });
+    initCustomProfilePicker(pickerEl, {
+      direction: 'up',
+      onSelect: (found) => {
         showToastNotification(`Switched audit target to: ${found.name}`, 'info');
       }
     });
 
+    chrome.storage.local.get(['naukri_profiles', 'naukri_active_profile_id'], (res) => {
+      populatePageProfileDropdown(pickerEl, res.naukri_profiles || [], res.naukri_active_profile_id || '');
+    });
+
     auditBtn.addEventListener('click', async () => {
       const spinner = auditBtn.querySelector('.canbidate-page-spinner');
+      const iconEl = auditBtn.querySelector('.canbidate-btn-icon');
       const textSpan = auditBtn.querySelector('.float-btn-label');
       auditBtn.disabled = true;
       if (spinner) spinner.classList.remove('hidden');
-      if (textSpan) textSpan.textContent = 'Auditing Candidate...';
+      if (iconEl) iconEl.classList.add('hidden');
+      if (textSpan) textSpan.textContent = 'Auditing...';
 
       try {
         const storageData = await new Promise(r => chrome.storage.local.get([
@@ -1521,7 +1661,7 @@
         ], r));
 
         const profiles = storageData.naukri_profiles || [];
-        const activeProfileId = selectEl.value || storageData.naukri_active_profile_id;
+        const activeProfileId = pickerEl.dataset.value || storageData.naukri_active_profile_id;
         let activeProfile = profiles.find(p => p.id === activeProfileId);
         if (!activeProfile) {
           activeProfile = {
@@ -1551,6 +1691,7 @@
       } finally {
         auditBtn.disabled = false;
         if (spinner) spinner.classList.add('hidden');
+        if (iconEl) iconEl.classList.remove('hidden');
         if (textSpan) textSpan.textContent = btnLabel;
       }
     });
@@ -1575,32 +1716,9 @@
     }, 3800);
   }
 
-  function populatePageProfileDropdown(selectEl, profiles, activeProfileId) {
-    if (!selectEl) return;
-    selectEl.innerHTML = '';
-
-    if (!profiles || profiles.length === 0) {
-      const opt = document.createElement('option');
-      opt.value = 'default';
-      opt.textContent = 'Default Profile';
-      selectEl.appendChild(opt);
-      return;
-    }
-
-    profiles.forEach(p => {
-      const opt = document.createElement('option');
-      opt.value = p.id;
-      opt.textContent = p.name || 'Untitled Profile';
-      if (p.id === activeProfileId) {
-        opt.selected = true;
-      }
-      selectEl.appendChild(opt);
-    });
-  }
-
   async function runSearchPageEvaluation() {
     const evalBtn = document.getElementById('cAnbIdatePageEvalBtn');
-    const selectEl = document.getElementById('cAnbIdatePageProfileSelect');
+    const pickerEl = document.getElementById('cAnbIdatePageProfileSelect');
 
     const cardElements = getCandidateCardElements();
     if (cardElements.length === 0) {
@@ -1623,7 +1741,7 @@
     ], r));
 
     const profiles = storageData.naukri_profiles || [];
-    const activeProfileId = (selectEl && selectEl.value) || storageData.naukri_active_profile_id;
+    const activeProfileId = (pickerEl && pickerEl.dataset.value) || storageData.naukri_active_profile_id;
     let activeProfile = profiles.find(p => p.id === activeProfileId);
 
     if (!activeProfile) {
@@ -1651,7 +1769,9 @@
     if (evalBtn) {
       evalBtn.disabled = true;
       const spinner = evalBtn.querySelector('.canbidate-page-spinner');
+      const iconEl = evalBtn.querySelector('.canbidate-btn-icon');
       if (spinner) spinner.classList.remove('hidden');
+      if (iconEl) iconEl.classList.add('hidden');
       const label = evalBtn.querySelector('.canbidate-page-btn-text');
       if (label) label.textContent = 'Evaluating...';
     }
@@ -1720,7 +1840,9 @@
       if (evalBtn) {
         evalBtn.disabled = false;
         const spinner = evalBtn.querySelector('.canbidate-page-spinner');
+        const iconEl = evalBtn.querySelector('.canbidate-btn-icon');
         if (spinner) spinner.classList.add('hidden');
+        if (iconEl) iconEl.classList.remove('hidden');
         const label = evalBtn.querySelector('.canbidate-page-btn-text');
         if (label && label.textContent === 'Evaluating...') {
           label.textContent = 'Evaluate';
@@ -1751,51 +1873,31 @@
         <img src="${brandIconUrl}" class="canbidate-page-bar-logo" alt="cAnbIdate" />
         <span class="canbidate-page-bar-title">c<span class="brand-hi">Anb</span>Idate</span>
       </div>
-      <select id="cAnbIdatePageProfileSelect" class="canbidate-page-profile-select" title="Active Search Profile">
-        <option>Loading...</option>
-      </select>
+      <div id="cAnbIdatePageProfileSelect"></div>
       <span id="cAnbIdatePageCardCount" class="canbidate-page-count-pill" title="Candidate cards detected on this page">${cards.length} cards</span>
       <button id="cAnbIdatePageEvalBtn" class="canbidate-page-eval-btn" type="button" title="Evaluate search page cards with selected profile">
         <span class="canbidate-page-spinner hidden"></span>
+        ${SVG_SPARKLE}
         <span class="canbidate-page-btn-text">Evaluate</span>
       </button>
     `;
 
     document.body.appendChild(bar);
 
-    const selectEl = bar.querySelector('#cAnbIdatePageProfileSelect');
+    const pickerEl = bar.querySelector('#cAnbIdatePageProfileSelect');
     const evalBtn = bar.querySelector('#cAnbIdatePageEvalBtn');
 
-    // Populate profile select
-    chrome.storage.local.get(['naukri_profiles', 'naukri_active_profile_id'], (res) => {
-      populatePageProfileDropdown(selectEl, res.naukri_profiles || [], res.naukri_active_profile_id || '');
-    });
-
-    // Handle profile selection change
-    selectEl.addEventListener('change', async (e) => {
-      const selectedId = e.target.value;
-      const res = await new Promise(r => chrome.storage.local.get(['naukri_profiles'], r));
-      const profiles = res.naukri_profiles || [];
-      const found = profiles.find(p => p.id === selectedId);
-      if (found) {
-        await chrome.storage.local.set({
-          naukri_active_profile_id: found.id,
-          naukri_job_title: found.jobTitle || '',
-          naukri_target_location: found.targetLocation || '',
-          naukri_target_company: found.targetCompany || '',
-          naukri_mandatory_skills: found.mandatorySkills || '',
-          naukri_preferred_skills: found.preferredSkills || '',
-          naukri_search_strings: found.searchStrings || '',
-          naukri_max_notice: found.maxNoticePeriod || '',
-          naukri_job_desc: found.jobDescription || ''
-        });
-        cachedTargetLocation = found.targetLocation || '';
-        cachedTargetCompany = found.targetCompany || '';
+    initCustomProfilePicker(pickerEl, {
+      direction: 'up',
+      onSelect: (found) => {
         showToastNotification(`Profile switched to: ${found.name}`, 'info');
       }
     });
 
-    // Handle Evaluate click
+    chrome.storage.local.get(['naukri_profiles', 'naukri_active_profile_id'], (res) => {
+      populatePageProfileDropdown(pickerEl, res.naukri_profiles || [], res.naukri_active_profile_id || '');
+    });
+
     evalBtn.addEventListener('click', () => {
       runSearchPageEvaluation();
     });
@@ -1805,7 +1907,6 @@
   function injectProfilePageDeepAuditSection() {
     if (!isCandidateProfilePage() || document.getElementById('cAnbIdateSectionAuditBar')) return;
 
-    // Find candidate header/details container on Naukri or LinkedIn
     const container = document.querySelector(
       '.profile-header, #candidate-details, .cand-details, .profile-container, .resdex-profile, .full-profile-view, [data-page-type="candidate-profile"], .profile-topcard, #profile-content, .talent-profile-view, .candidate-drawer'
     );
@@ -1829,15 +1930,11 @@
         </div>
       </div>
       <div class="section-audit-right">
-        <div class="section-audit-select-wrap">
-          <label for="cAnbIdateSectionProfileSelect" class="section-audit-label">Target Profile:</label>
-          <select id="cAnbIdateSectionProfileSelect" class="canbidate-page-profile-select" title="Select role profile to audit candidate against">
-            <option>Loading profiles...</option>
-          </select>
-        </div>
+        <div id="cAnbIdateSectionProfileSelect"></div>
         ${hasResume ? '<span class="section-resume-pill"><span class="float-resume-tick">✓</span> Resume detected</span>' : ''}
         <button id="cAnbIdateSectionAuditBtn" class="canbidate-section-audit-btn" type="button">
           <span class="canbidate-page-spinner hidden"></span>
+          ${SVG_SPARKLE}
           <span class="section-audit-btn-text">${isLinkedIn ? 'Deep Analyze · LinkedIn' : 'Deep Analyze Candidate & Resume'}</span>
         </button>
       </div>
@@ -1849,39 +1946,27 @@
       container.insertBefore(auditBar, container.firstChild);
     }
 
-    const selectEl = auditBar.querySelector('#cAnbIdateSectionProfileSelect');
+    const pickerEl = auditBar.querySelector('#cAnbIdateSectionProfileSelect');
     const auditBtn = auditBar.querySelector('#cAnbIdateSectionAuditBtn');
 
-    // Populate profile select
-    chrome.storage.local.get(['naukri_profiles', 'naukri_active_profile_id'], (res) => {
-      populatePageProfileDropdown(selectEl, res.naukri_profiles || [], res.naukri_active_profile_id || '');
-    });
-
-    selectEl.addEventListener('change', async (e) => {
-      const selectedId = e.target.value;
-      const res = await new Promise(r => chrome.storage.local.get(['naukri_profiles'], r));
-      const profiles = res.naukri_profiles || [];
-      const found = profiles.find(p => p.id === selectedId);
-      if (found) {
-        await chrome.storage.local.set({
-          naukri_active_profile_id: found.id,
-          naukri_job_title: found.jobTitle || '',
-          naukri_target_location: found.targetLocation || '',
-          naukri_target_company: found.targetCompany || '',
-          naukri_mandatory_skills: found.mandatorySkills || '',
-          naukri_preferred_skills: found.preferredSkills || '',
-          naukri_max_notice: found.maxNoticePeriod || '',
-          naukri_job_desc: found.jobDescription || ''
-        });
+    initCustomProfilePicker(pickerEl, {
+      direction: 'down',
+      onSelect: (found) => {
         showToastNotification(`Switched audit target to: ${found.name}`, 'info');
       }
     });
 
+    chrome.storage.local.get(['naukri_profiles', 'naukri_active_profile_id'], (res) => {
+      populatePageProfileDropdown(pickerEl, res.naukri_profiles || [], res.naukri_active_profile_id || '');
+    });
+
     auditBtn.addEventListener('click', async () => {
       const spinner = auditBtn.querySelector('.canbidate-page-spinner');
+      const iconEl = auditBtn.querySelector('.canbidate-btn-icon');
       const textSpan = auditBtn.querySelector('.section-audit-btn-text');
       auditBtn.disabled = true;
       if (spinner) spinner.classList.remove('hidden');
+      if (iconEl) iconEl.classList.add('hidden');
       if (textSpan) textSpan.textContent = 'Auditing Candidate...';
 
       try {
@@ -1900,7 +1985,7 @@
         ], r));
 
         const profiles = storageData.naukri_profiles || [];
-        const activeProfileId = selectEl.value || storageData.naukri_active_profile_id;
+        const activeProfileId = pickerEl.dataset.value || storageData.naukri_active_profile_id;
         let activeProfile = profiles.find(p => p.id === activeProfileId);
         if (!activeProfile) {
           activeProfile = {
@@ -1930,28 +2015,23 @@
       } finally {
         auditBtn.disabled = false;
         if (spinner) spinner.classList.add('hidden');
+        if (iconEl) iconEl.classList.remove('hidden');
         if (textSpan) textSpan.textContent = isLinkedIn ? 'Deep Analyze · LinkedIn' : 'Deep Analyze Candidate & Resume';
       }
     });
   }
 
-  // Listen for storage changes to sync dropdown in real-time
+  // Listen for storage changes to sync all custom profile pickers in real-time
   try {
     chrome.storage.onChanged.addListener((changes, area) => {
       if (area === 'local' && (changes.naukri_profiles || changes.naukri_active_profile_id)) {
         chrome.storage.local.get(['naukri_profiles', 'naukri_active_profile_id'], (res) => {
-          const select = document.getElementById('cAnbIdatePageProfileSelect');
-          if (select) {
-            populatePageProfileDropdown(select, res.naukri_profiles || [], res.naukri_active_profile_id || '');
-          }
-          const sectionSelect = document.getElementById('cAnbIdateSectionProfileSelect');
-          if (sectionSelect) {
-            populatePageProfileDropdown(sectionSelect, res.naukri_profiles || [], res.naukri_active_profile_id || '');
-          }
-          const floatSelect = document.getElementById('cAnbIdateFloatProfileSelect');
-          if (floatSelect) {
-            populatePageProfileDropdown(floatSelect, res.naukri_profiles || [], res.naukri_active_profile_id || '');
-          }
+          const profiles = res.naukri_profiles || [];
+          const activeId = res.naukri_active_profile_id || '';
+          ['cAnbIdatePageProfileSelect', 'cAnbIdateSectionProfileSelect', 'cAnbIdateFloatProfileSelect'].forEach(id => {
+            const el = document.getElementById(id);
+            if (el) populatePageProfileDropdown(el, profiles, activeId);
+          });
         });
       }
     });
