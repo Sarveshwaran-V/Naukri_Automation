@@ -76,8 +76,8 @@
             <button type="button" id="newProfileBtn" class="btn-profile-new-pill" title="Add a new target search profile">
               + New Profile
             </button>
-            <button type="button" id="deleteProfileBtn" class="btn-profile-delete-icon" title="Delete Active Profile">
-              🗑
+            <button type="button" id="deleteProfileBtn" class="btn-profile-delete-icon" title="Delete Active Profile" aria-label="Delete Active Profile">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>
             </button>
           </div>
         </div>
@@ -122,8 +122,18 @@
             <span id="activeProfileHeading" class="profile-editing-name">Role Profile</span>
           </div>
           <button type="button" id="collapseProfileDetailsBtn" class="btn-collapse-details" title="Close requirements editor">
-            Done ✕
+            Done
           </button>
+        </div>
+
+        <!-- Import JD from PDF / DOCX -->
+        <div class="jd-upload-bar">
+          <input type="file" id="jdFileInput" accept=".pdf,.docx,.txt,.md" class="hidden" />
+          <button type="button" id="uploadJdBtn" class="btn-jd-upload" title="Upload a JD document (PDF, DOCX, TXT). AI will ignore non-JD sections and auto-fill fields.">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="12" y1="18" x2="12" y2="12"/><polyline points="9 15 12 12 15 15"/></svg>
+            <span id="uploadJdBtnText">Upload JD (PDF / DOCX)</span>
+          </button>
+          <span class="jd-upload-hint">AI extracts only the JD</span>
         </div>
 
         <!-- Job Title & Max Notice -->
@@ -135,7 +145,7 @@
               id="jobTitle" 
               class="form-control" 
               placeholder="e.g. Senior .NET Developer" 
-              value="Senior .NET Full Stack Engineer" 
+              value="" 
             />
           </div>
           <div class="form-group flex-notice">
@@ -147,7 +157,7 @@
                 class="form-control" 
                 min="0" 
                 max="180" 
-                value="30" 
+                value="" placeholder="30" 
               />
               <span class="input-suffix">days</span>
             </div>
@@ -168,7 +178,7 @@
               id="targetLocation" 
               class="form-control" 
               placeholder="e.g. Bengaluru, Hyderabad" 
-              value="Bengaluru" 
+              value="" 
             />
           </div>
           <div class="form-group flex-1">
@@ -202,7 +212,7 @@
               id="mandatorySkills" 
               class="form-control input-mandatory" 
               placeholder="e.g. C#, .NET Core, SQL (Strict knockout criteria)" 
-              value="C#, .NET Core, Microservices, SQL, Entity Framework" 
+              value="" 
             />
           </div>
 
@@ -218,7 +228,7 @@
               id="preferredSkills" 
               class="form-control" 
               placeholder="e.g. Docker, Redis, Azure, CI/CD (Bonus points)" 
-              value="Docker, Redis, Azure, CI/CD" 
+              value="" 
             />
           </div>
         </div>
@@ -231,7 +241,7 @@
             class="form-control text-area-compact" 
             rows="3" 
             placeholder="Paste requirements summary..."
-          >We are looking for a Senior .NET Developer with 4+ years of hands-on experience in C#, ASP.NET Core, REST APIs, and microservices architecture. Strong knowledge of PostgreSQL/SQL Server, Docker, and CI/CD pipelines is preferred. Candidates must be available to join within 30 days or less.</textarea>
+          ></textarea>
         </div>
       </div>
 

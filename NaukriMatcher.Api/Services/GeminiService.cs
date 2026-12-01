@@ -1,3 +1,5 @@
+using System.IO.Compression;
+using System.Xml.Linq;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -75,7 +77,7 @@ public class GeminiService : IGeminiService
             throw new InvalidOperationException("Gemini API key is required. Please enter your Google Gemini API Key in the extension Settings (⚙) or set GEMINI_API_KEY in the backend appsettings.json.");
         }
 
-        string model = _configuration["Gemini:Model"] ?? "gemini-2.5-flash";
+        string model = _configuration["Gemini:Model"] ?? "gemini-3.5-flash-lite";
 
         var systemInstructionText = """
             You are an expert Technical Recruitment Assistant evaluating candidate search cards from Naukri.com against a Job Description.
@@ -199,32 +201,91 @@ public class GeminiService : IGeminiService
         };
 
         var requestUrl = $"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={apiKey}";
-        var jsonContent = new StringContent(JsonSerializer.Serialize(geminiRequest, JsonOptions), Encoding.UTF8, "application/json");
-
-        var response = await _httpClient.PostAsync(requestUrl, jsonContent, cancellationToken);
-
-        if (!response.IsSuccessStatusCode)
+        Exception? lastParseError = null;
+        for (int attempt = 0; attempt < 2; attempt++)
         {
-            var errorBody = await response.Content.ReadAsStringAsync(cancellationToken);
-            _logger.LogError("Gemini API call failed with status {StatusCode}: {ErrorBody}", response.StatusCode, errorBody);
+            var attemptRequest = attempt == 0 ? geminiRequest : new
+            {
+                geminiRequest.systemInstruction,
+                geminiRequest.contents,
+                generationConfig = new
+                {
+                    temperature = 0.0,
+                    responseMimeType = "application/json"
+                }
+            };
 
-            string userFriendlyMessage = $"Gemini API error ({response.StatusCode})";
+            using var jsonContent = new StringContent(JsonSerializer.Serialize(attemptRequest, JsonOptions), Encoding.UTF8, "application/json");
+            using var response = await _httpClient.PostAsync(requestUrl, jsonContent, cancellationToken);
+
+            if (!response.IsSuccessStatusCode)
+            {
+                var errorBody = await response.Content.ReadAsStringAsync(cancellationToken);
+                _logger.LogError("Gemini API call failed with status {StatusCode}: {ErrorBody}", response.StatusCode, errorBody);
+
+                string userFriendlyMessage = $"Gemini API error ({response.StatusCode})";
+                try
+                {
+                    using var errDoc = JsonDocument.Parse(errorBody);
+                    if (errDoc.RootElement.TryGetProperty("error", out var errObj) &&
+                        errObj.TryGetProperty("message", out var msgProp))
+                    {
+                        userFriendlyMessage = $"Gemini API: {msgProp.GetString()}";
+                    }
+                }
+                catch {}
+
+                throw new InvalidOperationException(userFriendlyMessage);
+            }
+
+            var responseBody = await response.Content.ReadAsStringAsync(cancellationToken);
             try
             {
-                using var errDoc = JsonDocument.Parse(errorBody);
-                if (errDoc.RootElement.TryGetProperty("error", out var errObj) &&
-                    errObj.TryGetProperty("message", out var msgProp))
-                {
-                    userFriendlyMessage = $"Gemini API: {msgProp.GetString()}";
-                }
+                return ParseGeminiResponse(responseBody, candidates);
             }
-            catch {}
-
-            throw new InvalidOperationException(userFriendlyMessage);
+            catch (InvalidOperationException ex) when (attempt == 0)
+            {
+                lastParseError = ex;
+                _logger.LogWarning(ex, "Transient parse failure on attempt 1; retrying EvaluateCandidatesAsync with temperature=0.0");
+            }
         }
 
-        var responseBody = await response.Content.ReadAsStringAsync(cancellationToken);
-        return ParseGeminiResponse(responseBody, candidates);
+        throw lastParseError ?? new InvalidOperationException("Failed to parse Gemini candidate evaluations response. Please try again.");
+    }
+
+    private static string? ExtractGeminiPartText(JsonElement root)
+    {
+        if (!root.TryGetProperty("candidates", out var candidateArray) || candidateArray.GetArrayLength() == 0)
+        {
+            return null;
+        }
+
+        var firstCandidate = candidateArray[0];
+        if (!firstCandidate.TryGetProperty("content", out var content) ||
+            !content.TryGetProperty("parts", out var parts) ||
+            parts.GetArrayLength() == 0)
+        {
+            return null;
+        }
+
+        string? lastText = null;
+        foreach (var part in parts.EnumerateArray())
+        {
+            if (part.TryGetProperty("thought", out var thoughtProp) && thoughtProp.ValueKind == JsonValueKind.True)
+            {
+                continue;
+            }
+            if (part.TryGetProperty("text", out var textProp) && textProp.ValueKind == JsonValueKind.String)
+            {
+                var txt = textProp.GetString();
+                if (!string.IsNullOrWhiteSpace(txt))
+                {
+                    lastText = txt;
+                }
+            }
+        }
+
+        return lastText;
     }
 
     private List<EvaluationResult> ParseGeminiResponse(string rawJson, List<CandidateCardDto> originalCandidates)
@@ -232,37 +293,45 @@ public class GeminiService : IGeminiService
         try
         {
             using var doc = JsonDocument.Parse(rawJson);
-            var root = doc.RootElement;
-
-            if (root.TryGetProperty("candidates", out var candidateArray) && candidateArray.GetArrayLength() > 0)
+            var partText = ExtractGeminiPartText(doc.RootElement);
+            if (!string.IsNullOrWhiteSpace(partText))
             {
-                var firstCandidate = candidateArray[0];
-                if (firstCandidate.TryGetProperty("content", out var content) &&
-                    content.TryGetProperty("parts", out var parts) &&
-                    parts.GetArrayLength() > 0)
+                var cleaned = CleanJsonString(partText);
+                var docOptions = new JsonDocumentOptions
                 {
-                    var partText = parts[0].GetProperty("text").GetString();
-                    if (!string.IsNullOrWhiteSpace(partText))
-                    {
-                        var cleaned = CleanJsonString(partText);
+                    AllowTrailingCommas = true,
+                    CommentHandling = JsonCommentHandling.Skip
+                };
 
-                        using var parsedContent = JsonDocument.Parse(cleaned);
-                        if (parsedContent.RootElement.TryGetProperty("evaluations", out var evaluationsElement))
+                try
+                {
+                    using var parsedContent = JsonDocument.Parse(cleaned, docOptions);
+                    if (parsedContent.RootElement.ValueKind == JsonValueKind.Object &&
+                        parsedContent.RootElement.TryGetProperty("evaluations", out var evaluationsElement) &&
+                        evaluationsElement.ValueKind == JsonValueKind.Array)
+                    {
+                        var results = DeserializeEvaluationArrayLenient(evaluationsElement);
+                        if (results.Count > 0)
                         {
-                            var results = JsonSerializer.Deserialize<List<EvaluationResult>>(evaluationsElement.GetRawText(), JsonOptions);
-                            if (results != null && results.Count > 0)
-                            {
-                                return AlignWithCandidates(results, originalCandidates);
-                            }
+                            return AlignWithCandidates(results, originalCandidates);
                         }
-                        else if (parsedContent.RootElement.ValueKind == JsonValueKind.Array)
+                    }
+                    else if (parsedContent.RootElement.ValueKind == JsonValueKind.Array)
+                    {
+                        var results = DeserializeEvaluationArrayLenient(parsedContent.RootElement);
+                        if (results.Count > 0)
                         {
-                            var results = JsonSerializer.Deserialize<List<EvaluationResult>>(cleaned, JsonOptions);
-                            if (results != null && results.Count > 0)
-                            {
-                                return AlignWithCandidates(results, originalCandidates);
-                            }
+                            return AlignWithCandidates(results, originalCandidates);
                         }
+                    }
+                }
+                catch (JsonException jsonEx)
+                {
+                    _logger.LogWarning(jsonEx, "Primary JSON parse failed; attempting balanced-object salvage.");
+                    var salvaged = SalvageTruncatedEvaluations(cleaned);
+                    if (salvaged.Count > 0)
+                    {
+                        return AlignWithCandidates(salvaged, originalCandidates);
                     }
                 }
             }
@@ -274,6 +343,150 @@ public class GeminiService : IGeminiService
         }
 
         throw new InvalidOperationException("Gemini returned a response without valid evaluations.");
+    }
+
+    private static List<EvaluationResult> DeserializeEvaluationArrayLenient(JsonElement arrayEl)
+    {
+        var results = new List<EvaluationResult>();
+        foreach (var item in arrayEl.EnumerateArray())
+        {
+            if (item.ValueKind != JsonValueKind.Object) continue;
+            var parsed = ParseSingleEvaluationObject(item);
+            if (parsed != null) results.Add(parsed);
+        }
+        return results;
+    }
+
+    private static List<EvaluationResult> SalvageTruncatedEvaluations(string text)
+    {
+        var results = new List<EvaluationResult>();
+        var docOptions = new JsonDocumentOptions { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip };
+        int startArray = text.IndexOf('[');
+        if (startArray == -1) startArray = 0;
+
+        int depth = 0;
+        int objStart = -1;
+        bool inString = false;
+        bool escaped = false;
+
+        for (int i = startArray; i < text.Length; i++)
+        {
+            char c = text[i];
+            if (escaped) { escaped = false; continue; }
+            if (c == '\\' && inString) { escaped = true; continue; }
+            if (c == '"') { inString = !inString; continue; }
+            if (inString) continue;
+
+            if (c == '{')
+            {
+                if (depth == 0) objStart = i;
+                depth++;
+            }
+            else if (c == '}')
+            {
+                depth--;
+                if (depth == 0 && objStart != -1)
+                {
+                    var objSlice = text.Substring(objStart, i - objStart + 1);
+                    try
+                    {
+                        using var objDoc = JsonDocument.Parse(objSlice, docOptions);
+                        if (objDoc.RootElement.ValueKind == JsonValueKind.Object)
+                        {
+                            var parsed = ParseSingleEvaluationObject(objDoc.RootElement);
+                            if (parsed != null && !string.IsNullOrWhiteSpace(parsed.CandidateId))
+                            {
+                                results.Add(parsed);
+                            }
+                        }
+                    }
+                    catch { /* skip incomplete object */ }
+                    objStart = -1;
+                }
+            }
+        }
+        return results;
+    }
+
+    private static EvaluationResult? ParseSingleEvaluationObject(JsonElement el)
+    {
+        string? candidateId = TryGetStringProperty(el, "candidateId");
+        if (string.IsNullOrWhiteSpace(candidateId)) return null;
+
+        int matchPercentage = TryGetIntProperty(el, "matchPercentage", 50);
+        matchPercentage = Math.Clamp(matchPercentage, 0, 100);
+
+        string recommendation = TryGetStringProperty(el, "recommendation") ?? "MAYBE";
+        string reasoning = TryGetStringProperty(el, "reasoning") ?? "Evaluated against target requirements.";
+        string? locationMatch = TryGetStringProperty(el, "locationMatch");
+        bool? isRelevantCompany = TryGetBoolProperty(el, "isRelevantCompany");
+        string? companyRelevance = TryGetStringProperty(el, "companyRelevance");
+        string? candidateCompany = TryGetStringProperty(el, "candidateCompany");
+
+        return new EvaluationResult(
+            candidateId,
+            matchPercentage,
+            recommendation,
+            reasoning,
+            locationMatch,
+            isRelevantCompany,
+            companyRelevance,
+            candidateCompany
+        );
+    }
+
+    private static string? TryGetStringProperty(JsonElement el, string name)
+    {
+        foreach (var prop in el.EnumerateObject())
+        {
+            if (prop.Name.Equals(name, StringComparison.OrdinalIgnoreCase))
+            {
+                return prop.Value.ValueKind switch
+                {
+                    JsonValueKind.String => prop.Value.GetString(),
+                    JsonValueKind.Number => prop.Value.GetRawText(),
+                    JsonValueKind.True => "true",
+                    JsonValueKind.False => "false",
+                    _ => null
+                };
+            }
+        }
+        return null;
+    }
+
+    private static int TryGetIntProperty(JsonElement el, string name, int fallback)
+    {
+        foreach (var prop in el.EnumerateObject())
+        {
+            if (prop.Name.Equals(name, StringComparison.OrdinalIgnoreCase))
+            {
+                if (prop.Value.ValueKind == JsonValueKind.Number)
+                {
+                    if (prop.Value.TryGetInt32(out int i)) return i;
+                    if (prop.Value.TryGetDouble(out double d)) return (int)Math.Round(d);
+                }
+                else if (prop.Value.ValueKind == JsonValueKind.String)
+                {
+                    var s = (prop.Value.GetString() ?? "").Replace("%", "").Trim();
+                    if (double.TryParse(s, out double d)) return (int)Math.Round(d);
+                }
+            }
+        }
+        return fallback;
+    }
+
+    private static bool? TryGetBoolProperty(JsonElement el, string name)
+    {
+        foreach (var prop in el.EnumerateObject())
+        {
+            if (prop.Name.Equals(name, StringComparison.OrdinalIgnoreCase))
+            {
+                if (prop.Value.ValueKind == JsonValueKind.True) return true;
+                if (prop.Value.ValueKind == JsonValueKind.False) return false;
+                if (prop.Value.ValueKind == JsonValueKind.String && bool.TryParse(prop.Value.GetString(), out bool b)) return b;
+            }
+        }
+        return null;
     }
 
     private static string CleanJsonString(string text)
@@ -293,14 +506,42 @@ public class GeminiService : IGeminiService
             text = text[..^3];
         }
 
+        text = text.Trim();
+
+        // Trim any stray prose before the first '{' or '[' and after the last '}' or ']'
+        int firstObj = text.IndexOf('{');
+        int firstArr = text.IndexOf('[');
+        int start = (firstObj >= 0 && firstArr >= 0) ? Math.Min(firstObj, firstArr) : Math.Max(firstObj, firstArr);
+        if (start > 0)
+        {
+            text = text[start..];
+        }
+
+        int lastObj = text.LastIndexOf('}');
+        int lastArr = text.LastIndexOf(']');
+        int end = Math.Max(lastObj, lastArr);
+        if (end >= 0 && end < text.Length - 1)
+        {
+            text = text[..(end + 1)];
+        }
+
+        // Remove trailing commas before '}' or ']'
+        text = Regex.Replace(text, @",\s*([}\]])", "$1");
         return text.Trim();
     }
 
     private static List<EvaluationResult> AlignWithCandidates(List<EvaluationResult> evaluatedList, List<CandidateCardDto> originalCandidates)
     {
-        var resultMap = evaluatedList.ToDictionary(r => r.CandidateId, r => r);
-        var finalResults = new List<EvaluationResult>();
+        var resultMap = new Dictionary<string, EvaluationResult>(StringComparer.OrdinalIgnoreCase);
+        foreach (var r in evaluatedList)
+        {
+            if (!string.IsNullOrWhiteSpace(r.CandidateId) && !resultMap.ContainsKey(r.CandidateId))
+            {
+                resultMap[r.CandidateId] = r;
+            }
+        }
 
+        var finalResults = new List<EvaluationResult>();
         foreach (var c in originalCandidates)
         {
             if (resultMap.TryGetValue(c.CandidateId, out var evaluated))
@@ -341,7 +582,7 @@ public class GeminiService : IGeminiService
             throw new InvalidOperationException("Gemini API key is required. Please enter your Google Gemini API Key in the extension Settings (⚙) or set GEMINI_API_KEY in the backend appsettings.json.");
         }
 
-        string model = _configuration["Gemini:Model"] ?? "gemini-2.5-flash";
+        string model = _configuration["Gemini:Model"] ?? "gemini-3.5-flash-lite";
 
         var systemInstructionText = """
             You are a Principal Technical Recruiter and Engineering Architect conducting a rigorous Deep Career Audit on a candidate's full profile and resume against a Job Description.
@@ -565,15 +806,8 @@ public class GeminiService : IGeminiService
             using var doc = JsonDocument.Parse(rawJson);
             var root = doc.RootElement;
 
-            if (root.TryGetProperty("candidates", out var candidateArray) && candidateArray.GetArrayLength() > 0)
-            {
-                var firstCandidate = candidateArray[0];
-                if (firstCandidate.TryGetProperty("content", out var content) &&
-                    content.TryGetProperty("parts", out var parts) &&
-                    parts.GetArrayLength() > 0)
-                {
-                    var partText = parts[0].GetProperty("text").GetString();
-                    if (!string.IsNullOrWhiteSpace(partText))
+            var partText = ExtractGeminiPartText(root);
+            if (!string.IsNullOrWhiteSpace(partText))
                     {
                         var cleaned = CleanJsonString(partText);
                         try
@@ -617,8 +851,6 @@ public class GeminiService : IGeminiService
                         }
 
                         return ParseProfileAnalysisFallback(cleaned, profile, jobDescription);
-                    }
-                }
             }
         }
         catch (Exception ex)
@@ -846,7 +1078,7 @@ public class GeminiService : IGeminiService
         {
             try
             {
-                string model = _configuration["Gemini:Model"] ?? "gemini-2.5-flash";
+                string model = _configuration["Gemini:Model"] ?? "gemini-3.5-flash-lite";
 
                 var systemInstructionText = """
                     You are a Master Technical Recruitment Sourcer and Boolean Search Architect.
@@ -1531,4 +1763,199 @@ public class GeminiService : IGeminiService
 
         return result;
     }
+
+    public async Task<ParsedJdResult> ParseJdDocumentAsync(
+        ParseJdDocumentRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        if (request == null || string.IsNullOrWhiteSpace(request.Base64Content))
+        {
+            throw new ArgumentException("Uploaded document is empty.");
+        }
+
+        string apiKey = ResolveApiKey();
+        if (string.IsNullOrWhiteSpace(apiKey))
+        {
+            throw new InvalidOperationException("Gemini API key is required. Please enter your Google Gemini API Key in the extension Settings (⚙).");
+        }
+
+        byte[] fileBytes;
+        try
+        {
+            fileBytes = Convert.FromBase64String(request.Base64Content);
+        }
+        catch (FormatException)
+        {
+            throw new ArgumentException("Invalid base64 document payload.");
+        }
+
+        if (fileBytes.Length > 15 * 1024 * 1024)
+        {
+            throw new ArgumentException("Document exceeds 15 MB limit.");
+        }
+
+        string ext = Path.GetExtension(request.FileName ?? string.Empty).ToLowerInvariant();
+        string mime = (request.MimeType ?? string.Empty).ToLowerInvariant();
+
+        bool isPdf = ext == ".pdf" || mime == "application/pdf";
+        bool isDocx = ext == ".docx" || mime.Contains("wordprocessingml");
+        bool isLegacyDoc = ext == ".doc" || mime == "application/msword";
+        bool isPlainText = ext == ".txt" || ext == ".md" || mime.StartsWith("text/");
+
+        if (isLegacyDoc)
+        {
+            throw new InvalidOperationException("Legacy binary .doc files are not supported directly. Please save as .docx or .pdf and upload again.");
+        }
+
+        string? extractedText = null;
+        if (isDocx)
+        {
+            extractedText = ExtractTextFromDocx(fileBytes);
+            if (string.IsNullOrWhiteSpace(extractedText))
+            {
+                throw new InvalidOperationException("Could not extract readable text from the .docx file.");
+            }
+        }
+        else if (isPlainText)
+        {
+            extractedText = Encoding.UTF8.GetString(fileBytes);
+        }
+        else if (!isPdf)
+        {
+            throw new InvalidOperationException($"Unsupported file format ({ext}). Please upload a .pdf, .docx, or .txt file.");
+        }
+
+        string profileHintClause = !string.IsNullOrWhiteSpace(request.ProfileHint)
+            ? $"Target Profile Hint: \"{request.ProfileHint}\". If the document contains multiple roles or sections, extract ONLY the job description matching this role."
+            : "If the document contains multiple roles, extract the primary/first engineering or technical job description.";
+
+        string systemInstruction = """
+            You are an expert Technical Recruitment Data Extractor.
+            The user has uploaded a document that may contain a Job Description mixed with unrelated content (company marketing/About Us blurbs, benefits & perks, EEO/legal disclaimers, internal HR requisition tables, interview process logistics, or multiple roles).
+
+            YOUR TASK:
+            1. Isolate ONLY the relevant Job Description (role title, technical requirements, must-have skills, nice-to-have skills, location, target company, notice period).
+            2. Discard all non-JD noise (About Company, Benefits, EEO, HR metadata, interview logistics, unrelated appendices).
+            3. Return ONLY a strict JSON object with these exact keys:
+               - "jobTitle": string (concise role title, e.g. "Senior .NET Full Stack Engineer")
+               - "targetLocation": string (city or location(s) if stated, e.g. "Bengaluru", otherwise "")
+               - "targetCompany": string (hiring company name if stated, otherwise "")
+               - "maxNoticePeriodDays": integer or null (e.g. 30 if "30 days" or "1 month" notice is specified, otherwise null)
+               - "mandatorySkills": string (comma-separated must-have / required technical skills)
+               - "preferredSkills": string (comma-separated good-to-have / preferred / bonus technical skills)
+               - "cleanJobDescription": string (concise, noise-free summary of core responsibilities and technical requirements)
+               - "filteredOutSummary": string (brief 1-line list of non-JD sections ignored, e.g. "Company Overview, Benefits, EEO Disclaimer", or "" if none)
+            """;
+
+        var parts = new List<object>();
+        if (isPdf)
+        {
+            parts.Add(new
+            {
+                inline_data = new
+                {
+                    mime_type = "application/pdf",
+                    data = request.Base64Content
+                }
+            });
+            parts.Add(new
+            {
+                text = $"Extract the clean Job Description from this attached PDF document ({request.FileName}). {profileHintClause}"
+            });
+        }
+        else
+        {
+            parts.Add(new
+            {
+                text = $"Extract the clean Job Description from this document ({request.FileName}). {profileHintClause}\n\nDOCUMENT CONTENT:\n{extractedText}"
+            });
+        }
+
+        var payload = new
+        {
+            system_instruction = new
+            {
+                parts = new[] { new { text = systemInstruction } }
+            },
+            contents = new[]
+            {
+                new { role = "user", parts = parts.ToArray() }
+            },
+            generationConfig = new
+            {
+                temperature = 0.1,
+                maxOutputTokens = 1024,
+                responseMimeType = "application/json"
+            }
+        };
+
+        string model = _configuration["Gemini:Model"] ?? "gemini-3.5-flash-lite";
+        string url = $"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={apiKey}";
+
+        using var httpReq = new HttpRequestMessage(HttpMethod.Post, url)
+        {
+            Content = new StringContent(JsonSerializer.Serialize(payload, JsonOptions), Encoding.UTF8, "application/json")
+        };
+
+        using var httpResp = await _httpClient.SendAsync(httpReq, cancellationToken);
+        string respBody = await httpResp.Content.ReadAsStringAsync(cancellationToken);
+
+        if (!httpResp.IsSuccessStatusCode)
+        {
+            _logger.LogError("Gemini JD parse failed ({StatusCode}): {Body}", httpResp.StatusCode, respBody);
+            throw new InvalidOperationException($"Gemini API error ({(int)httpResp.StatusCode}): Failed to parse JD document.");
+        }
+
+        using var doc = JsonDocument.Parse(respBody);
+        string? jsonText = doc.RootElement
+            .GetProperty("candidates")[0]
+            .GetProperty("content")
+            .GetProperty("parts")[0]
+            .GetProperty("text")
+            .GetString();
+
+        if (string.IsNullOrWhiteSpace(jsonText))
+        {
+            throw new InvalidOperationException("Gemini returned an empty response while parsing the JD document.");
+        }
+
+        jsonText = Regex.Replace(jsonText.Trim(), @"^```json\s*|\s*```$", "", RegexOptions.IgnoreCase).Trim();
+        var parsed = JsonSerializer.Deserialize<ParsedJdResult>(jsonText, JsonOptions);
+        if (parsed == null)
+        {
+            throw new InvalidOperationException("Could not deserialize parsed JD output.");
+        }
+
+        return parsed;
+    }
+
+    private static string ExtractTextFromDocx(byte[] docxBytes)
+    {
+        using var ms = new MemoryStream(docxBytes);
+        using var archive = new ZipArchive(ms, ZipArchiveMode.Read);
+        var sb = new StringBuilder();
+
+        var xmlEntries = archive.Entries
+            .Where(e => e.FullName.Equals("word/document.xml", StringComparison.OrdinalIgnoreCase)
+                     || (e.FullName.StartsWith("word/header", StringComparison.OrdinalIgnoreCase) && e.FullName.EndsWith(".xml", StringComparison.OrdinalIgnoreCase)))
+            .OrderBy(e => e.FullName.Equals("word/document.xml", StringComparison.OrdinalIgnoreCase) ? 0 : 1);
+
+        XNamespace w = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+        foreach (var entry in xmlEntries)
+        {
+            using var stream = entry.Open();
+            var xdoc = XDocument.Load(stream);
+            foreach (var p in xdoc.Descendants(w + "p"))
+            {
+                var line = string.Concat(p.Descendants(w + "t").Select(t => t.Value)).Trim();
+                if (!string.IsNullOrEmpty(line))
+                {
+                    sb.AppendLine(line);
+                }
+            }
+        }
+
+        return sb.ToString();
+    }
+
 }

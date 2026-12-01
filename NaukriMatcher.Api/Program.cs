@@ -141,4 +141,23 @@ app.MapPost("/api/evaluate/linkedin-recruiter", async (ProfileAnalysisRequest re
     }
 });
 
+// Parse uploaded JD document (PDF / DOCX / TXT) and strip non-JD clutter via Gemini
+app.MapPost("/api/parse-jd-document", async (ParseJdDocumentRequest request, IGeminiService geminiService, CancellationToken ct) =>
+{
+    if (request == null || string.IsNullOrWhiteSpace(request.Base64Content))
+    {
+        return Results.BadRequest(new { error = "Document content is required." });
+    }
+
+    try
+    {
+        var result = await geminiService.ParseJdDocumentAsync(request, ct);
+        return Results.Ok(result);
+    }
+    catch (Exception ex)
+    {
+        return Results.BadRequest(new { error = ex.Message });
+    }
+});
+
 app.Run();

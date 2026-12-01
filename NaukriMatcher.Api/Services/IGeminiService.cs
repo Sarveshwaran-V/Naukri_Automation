@@ -8,4 +8,5 @@ public interface IGeminiService
     Task<ProfileAnalysisResult> AnalyzeDetailedProfileAsync(JobDescriptionDto jobDescription, DetailedCandidateProfileDto profile, CancellationToken cancellationToken = default);
     Task<ProfileAnalysisResult> AnalyzeLinkedInProfileAsync(JobDescriptionDto jobDescription, DetailedCandidateProfileDto profile, CancellationToken cancellationToken = default);
     Task<string> GenerateSearchStringsAsync(JobDescriptionDto jobDescription, CancellationToken cancellationToken = default);
+    Task<ParsedJdResult> ParseJdDocumentAsync(ParseJdDocumentRequest request, CancellationToken cancellationToken = default);
 }

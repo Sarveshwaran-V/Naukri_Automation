@@ -1803,3 +1803,24 @@ body:has(#naukriAiAuditModal) #naukriAiFloatAuditBtn,
 .naukri-ai-profile-float-btn.hidden {
   display: none !important;
 }
+
+.canbidate-page-bar {
+  cursor: grab;
+}
+
+.canbidate-page-bar.is-dragging,
+.canbidate-page-bar.is-dragging * {
+  cursor: grabbing !important;
+  transition: none !important;
+}
+
+.canbidate-drag-grip {
+  color: rgba(255, 255, 255, 0.35);
+  flex-shrink: 0;
+  margin-right: 1px;
+  transition: color 0.15s ease;
+}
+
+.canbidate-page-bar:hover .canbidate-drag-grip {
+  color: rgba(255, 255, 255, 0.7);
+}

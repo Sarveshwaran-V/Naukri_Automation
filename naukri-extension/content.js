@@ -1438,6 +1438,124 @@
     }
   }
 
+  const SVG_DRAG_GRIP = '<svg class="canbidate-drag-grip" width="10" height="14" viewBox="0 0 10 14" fill="currentColor" aria-hidden="true"><circle cx="2.5" cy="2.5" r="1.2"/><circle cx="7.5" cy="2.5" r="1.2"/><circle cx="2.5" cy="7" r="1.2"/><circle cx="7.5" cy="7" r="1.2"/><circle cx="2.5" cy="11.5" r="1.2"/><circle cx="7.5" cy="11.5" r="1.2"/></svg>';
+
+  function updatePickerDirectionForBar(barEl) {
+    if (!barEl) return;
+    const picker = barEl.querySelector('.canbidate-picker');
+    if (!picker) return;
+    const rect = barEl.getBoundingClientRect();
+    const openDown = rect.top < window.innerHeight * 0.45;
+    picker.classList.toggle('canbidate-picker--down', openDown);
+    picker.classList.toggle('canbidate-picker--up', !openDown);
+  }
+
+  function clampFloatingBarPosition(barEl, left, top) {
+    const rect = barEl.getBoundingClientRect();
+    const margin = 8;
+    const maxLeft = Math.max(margin, window.innerWidth - rect.width - margin);
+    const maxTop = Math.max(margin, window.innerHeight - rect.height - margin);
+    return {
+      left: Math.min(Math.max(margin, left), maxLeft),
+      top: Math.min(Math.max(margin, top), maxTop)
+    };
+  }
+
+  function makeFloatingBarDraggable(barEl) {
+    if (!barEl || barEl.dataset.dragBound === '1') return;
+    barEl.dataset.dragBound = '1';
+
+    // Restore saved position
+    try {
+      chrome.storage.local.get(['naukri_float_bar_pos'], (res) => {
+        const pos = res && res.naukri_float_bar_pos;
+        if (pos && typeof pos.left === 'number' && typeof pos.top === 'number') {
+          const clamped = clampFloatingBarPosition(barEl, pos.left, pos.top);
+          barEl.style.left = clamped.left + 'px';
+          barEl.style.top = clamped.top + 'px';
+          barEl.style.right = 'auto';
+          barEl.style.bottom = 'auto';
+          updatePickerDirectionForBar(barEl);
+        }
+      });
+    } catch (e) {}
+
+    let isPointerDown = false;
+    let hasDragged = false;
+    let startX = 0;
+    let startY = 0;
+    let startLeft = 0;
+    let startTop = 0;
+
+    barEl.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0) return;
+      // Do not initiate drag from inside open dropdown menu items
+      if (e.target.closest('.canbidate-picker-menu')) return;
+
+      isPointerDown = true;
+      hasDragged = false;
+      startX = e.clientX;
+      startY = e.clientY;
+      const rect = barEl.getBoundingClientRect();
+      startLeft = rect.left;
+      startTop = rect.top;
+    });
+
+    window.addEventListener('pointermove', (e) => {
+      if (!isPointerDown) return;
+      const dx = e.clientX - startX;
+      const dy = e.clientY - startY;
+
+      if (!hasDragged && Math.hypot(dx, dy) > 5) {
+        hasDragged = true;
+        closeAllCustomPickers();
+        barEl.classList.add('is-dragging');
+        barEl.style.right = 'auto';
+        barEl.style.bottom = 'auto';
+      }
+
+      if (hasDragged) {
+        const clamped = clampFloatingBarPosition(barEl, startLeft + dx, startTop + dy);
+        barEl.style.left = clamped.left + 'px';
+        barEl.style.top = clamped.top + 'px';
+        updatePickerDirectionForBar(barEl);
+      }
+    });
+
+    window.addEventListener('pointerup', () => {
+      if (!isPointerDown) return;
+      isPointerDown = false;
+      if (hasDragged) {
+        barEl.classList.remove('is-dragging');
+        barEl.dataset.justDragged = '1';
+        setTimeout(() => { delete barEl.dataset.justDragged; }, 60);
+        const rect = barEl.getBoundingClientRect();
+        try {
+          chrome.storage.local.set({
+            naukri_float_bar_pos: { left: Math.round(rect.left), top: Math.round(rect.top) }
+          });
+        } catch (e) {}
+      }
+    });
+
+    // Suppress accidental click on buttons/picker immediately after a drag
+    barEl.addEventListener('click', (e) => {
+      if (barEl.dataset.justDragged === '1') {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    }, true);
+
+    window.addEventListener('resize', () => {
+      if (barEl.style.left && barEl.style.top) {
+        const clamped = clampFloatingBarPosition(barEl, parseFloat(barEl.style.left), parseFloat(barEl.style.top));
+        barEl.style.left = clamped.left + 'px';
+        barEl.style.top = clamped.top + 'px';
+        updatePickerDirectionForBar(barEl);
+      }
+    });
+  }
+
   // SVG Icons for crisp, pleasant floating bar UI
   const SVG_BRIEFCASE = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 7V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v2"/></svg>';
   const SVG_CHEVRON = '<svg class="canbidate-picker-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>';
@@ -1609,7 +1727,8 @@
     floatBar.id = 'naukriAiFloatAuditBtn';
     floatBar.className = 'canbidate-page-bar canbidate-profile-float-bar';
     floatBar.innerHTML = `
-      <div class="canbidate-page-bar-brand" title="cAnbIdate Talent Intelligence">
+      <div class="canbidate-page-bar-brand" title="Drag to move anywhere · cAnbIdate">
+        ${SVG_DRAG_GRIP}
         <img src="${brandIconUrl}" class="canbidate-page-bar-logo" alt="cAnbIdate" />
         <span class="canbidate-page-bar-title">c<span class="brand-hi">Anb</span>Idate</span>
       </div>
@@ -1697,6 +1816,7 @@
     });
 
     document.body.appendChild(floatBar);
+    makeFloatingBarDraggable(floatBar);
   }
 
   // Toast notification for in-page status messages
@@ -1869,7 +1989,8 @@
     bar.id = 'cAnbIdatePageBar';
     bar.className = 'canbidate-page-bar';
     bar.innerHTML = `
-      <div class="canbidate-page-bar-brand" title="cAnbIdate Matcher">
+      <div class="canbidate-page-bar-brand" title="Drag to move anywhere · cAnbIdate">
+        ${SVG_DRAG_GRIP}
         <img src="${brandIconUrl}" class="canbidate-page-bar-logo" alt="cAnbIdate" />
         <span class="canbidate-page-bar-title">c<span class="brand-hi">Anb</span>Idate</span>
       </div>
@@ -1883,6 +2004,7 @@
     `;
 
     document.body.appendChild(bar);
+    makeFloatingBarDraggable(bar);
 
     const pickerEl = bar.querySelector('#cAnbIdatePageProfileSelect');
     const evalBtn = bar.querySelector('#cAnbIdatePageEvalBtn');

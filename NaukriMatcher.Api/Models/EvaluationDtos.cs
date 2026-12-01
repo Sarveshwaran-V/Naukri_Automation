@@ -103,3 +103,22 @@ public record TechUsageAudit(
     string DepthLevel, // "Primary / Production", "Secondary / Ancillary", "Keyword Stuffed / Not Evident"
     bool IsMandatory = false
 );
+
+// Smart JD Document Extraction Models
+public record ParseJdDocumentRequest(
+    string FileName,
+    string MimeType,
+    string Base64Content,
+    string? ProfileHint = null
+);
+
+public record ParsedJdResult(
+    string JobTitle,
+    string TargetLocation,
+    string TargetCompany,
+    int? MaxNoticePeriodDays,
+    string MandatorySkills,
+    string PreferredSkills,
+    string CleanJobDescription,
+    string FilteredOutSummary
+);
