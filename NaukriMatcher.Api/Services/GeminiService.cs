@@ -71,6 +71,38 @@ public class GeminiService : IGeminiService
             return new List<EvaluationResult>();
         }
 
+        const int batchSize = 15;
+        if (candidates.Count > batchSize)
+        {
+            var batches = candidates.Chunk(batchSize).ToList();
+            var batchResults = new List<EvaluationResult>[batches.Count];
+            using var semaphore = new SemaphoreSlim(3);
+
+            var tasks = batches.Select(async (batch, index) =>
+            {
+                await semaphore.WaitAsync(cancellationToken);
+                try
+                {
+                    batchResults[index] = await EvaluateCandidateBatchAsync(jobDescription, batch.ToList(), cancellationToken);
+                }
+                finally
+                {
+                    semaphore.Release();
+                }
+            }).ToArray();
+
+            await Task.WhenAll(tasks);
+            return batchResults.SelectMany(r => r).ToList();
+        }
+
+        return await EvaluateCandidateBatchAsync(jobDescription, candidates, cancellationToken);
+    }
+
+    private async Task<List<EvaluationResult>> EvaluateCandidateBatchAsync(
+        JobDescriptionDto jobDescription,
+        List<CandidateCardDto> candidates,
+        CancellationToken cancellationToken)
+    {
         string apiKey = ResolveApiKey();
         if (string.IsNullOrWhiteSpace(apiKey))
         {

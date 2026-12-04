@@ -25,6 +25,17 @@
 
   let cachedTargetLocation = '';
   let cachedTargetCompany = '';
+  const evaluatedCache = new Map();
+  const candidateNameMap = new Map();
+
+  function hashStringDeterministic(str) {
+    let h = 2166136261;
+    for (let i = 0; i < str.length; i++) {
+      h ^= str.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    return (h >>> 0).toString(36);
+  }
   try {
     chrome.storage.local.get(['naukri_target_location', 'naukri_target_company'], (res) => {
       if (res && res.naukri_target_location) cachedTargetLocation = res.naukri_target_location;
@@ -50,6 +61,17 @@
     return text ? text.replace(/\s+/g, ' ').trim() : '';
   }
 
+  function getRawNodeText(el) {
+    if (!el) return '';
+    const inner = el.innerText;
+    if (inner && inner.trim().length > 0) return inner;
+    return el.textContent || '';
+  }
+
+  function getNodeText(el) {
+    return cleanText(getRawNodeText(el));
+  }
+
   function getCandidateCardElements() {
     // If viewing a candidate profile, NEVER treat right-sidebar recommendations as search results!
     if (isCandidateProfilePage()) {
@@ -60,10 +82,17 @@
     for (const selector of CARD_SELECTORS) {
       const found = Array.from(document.querySelectorAll(selector));
       if (found.length > 0) {
-        // Exclude elements inside sidebars or similar profile sections
+        // Exclude elements inside sidebars, nested matches, and unrendered/skeleton virtualized placeholders
         const filtered = found.filter(el => {
           const inSidebar = !!el.closest('.right-sidebar, [class*="similar"], aside, [class*="rail"], [class*="sidebar"]');
-          return !inSidebar && !found.some(parent => parent !== el && parent.contains(el));
+          if (inSidebar || found.some(parent => parent !== el && parent.contains(el))) return false;
+          const text = getRawNodeText(el).trim();
+          if (text.length < 50) return false;
+          const hasProfileSignals = /\b\d+(?:\.\d+)?\s*(?:y|yr|yrs|years)\b/i.test(text) ||
+            /key\s*skills/i.test(text) ||
+            /notice|lacs|lakhs|current|experience/i.test(text) ||
+            text.length >= 120;
+          return hasProfileSignals;
         });
         if (filtered.length > 0) {
           elements = filtered;
@@ -110,7 +139,7 @@
     }
 
     // 4. URL path check
-    if (/\/resdex\/profile|\/candidate\/|\/preview\/|\/view-profile/i.test(window.location.pathname) || (window.location.search && /cid=|tupleId=|candidateId=/i.test(window.location.search))) {
+    if (/\/resdex\/profile|\/candidate\/|\/preview\/|\/view-profile|\/hiring\/[^/]+\/apply\/[^/]+/i.test(window.location.pathname) || (window.location.search && /cid=|tupleId=|candidateId=/i.test(window.location.search))) {
       return true;
     }
 
@@ -130,70 +159,104 @@
   // SECTION 1: SEARCH PAGE CANDIDATE CARDS (IN-PLACE BADGES + LOCATION)
   // ==========================================
 
-  function extractCandidateCardData(card, index) {
-    const candidateId =
+  function getStableCandidateId(card, candidateName, fallbackKey) {
+    const attrId =
       card.getAttribute('data-tuple-id') ||
       card.getAttribute('data-cid') ||
       card.getAttribute('data-candidate-id') ||
-      card.getAttribute('id') ||
-      `cand_${index}_${Date.now()}`;
+      card.getAttribute('data-naukri-ai-id') ||
+      card.getAttribute('id');
+    if (attrId) return attrId;
 
-    card.setAttribute('data-naukri-ai-id', candidateId);
+    const applyLink = card.querySelector('a[href*="/apply/"], a[href*="profile"]');
+    if (applyLink && applyLink.getAttribute('href')) {
+      const hrefMatch = applyLink.getAttribute('href').match(/\/(?:apply|profile)\/([A-Za-z0-9_-]+)/i);
+      if (hrefMatch && hrefMatch[1]) return 'cand_' + hrefMatch[1];
+    }
 
+    return 'cand_' + hashStringDeterministic((candidateName || '') + '|' + (fallbackKey || ''));
+  }
+
+  function extractCandidateCardData(card, index) {
     // Extract candidate name — prioritize candidate-specific name elements and filter out company/org names
     let candidateName = '';
-    const nameEls = Array.from(card.querySelectorAll('.candidate-name, .cand-name, .user-name, [class*="candidate-name"], [class*="candName"], .name, h2.title, h3.title, a.title'));
+    const nameEls = Array.from(card.querySelectorAll('.candidate-name, .cand-name, .user-name, [class*="candidate-name"], [class*="candName"], [class*="cand-name"], [class*="applicant-name"], [class*="name" i], .name, h2.title, h3.title, a.title, a[href*="/apply/"]'));
     const validNameEl = nameEls.find(el => {
       const cls = (el.className || '').toLowerCase();
       return !cls.includes('company') && !cls.includes('org') && !cls.includes('institute') && !cls.includes('skill');
     });
     if (validNameEl) {
-      candidateName = cleanText(validNameEl.innerText);
+      candidateName = getNodeText(validNameEl);
     }
 
     const titleEl = card.querySelector('.title, .designation, [class*="designation"], .subTitle, [class*="title"], h2, h3, a.subTitle');
-    const designation = cleanText(titleEl ? titleEl.innerText : 'Candidate');
+    const designation = titleEl ? getNodeText(titleEl) : 'Candidate';
 
-    // Store name on card element for ranking popup
-    if (candidateName) {
-      card.setAttribute('data-candidate-name', candidateName);
-    } else if (!card.getAttribute('data-candidate-name')) {
-      card.setAttribute('data-candidate-name', designation);
+    const expPreview = getNodeText(card.querySelector('.exp, [class*="exp"], [title*="Yrs"]')).slice(0, 30);
+    const candidateId = getStableCandidateId(card, candidateName || designation, expPreview || getNodeText(card).slice(0, 80));
+
+    card.setAttribute('data-naukri-ai-id', candidateId);
+
+    // Store name on card element & in persistent map for ranking popup even when virtualized off-screen
+    const resolvedName = candidateName || designation;
+    card.setAttribute('data-candidate-name', resolvedName);
+    if (resolvedName && resolvedName !== 'Candidate') {
+      candidateNameMap.set(candidateId, resolvedName);
     }
 
     const expEl = card.querySelector('.exp, [class*="exp"], [title*="Yrs"], li[class*="experience"], span[class*="experience"]');
-    let totalExperience = cleanText(expEl ? expEl.innerText : '');
+    let totalExperience = expEl ? getNodeText(expEl) : '';
     if (!totalExperience) {
-      const expMatch = card.innerText.match(/\b\d+(\.\d+)?\s*(?:to\s*\d+(\.\d+)?)?\s*(?:Yrs|Years|yr|yrs)\b/i);
+      const expMatch = getRawNodeText(card).match(/\b\d+(\.\d+)?\s*(?:to\s*\d+(\.\d+)?)?\s*(?:Yrs|Years|yr|yrs)\b/i);
       totalExperience = expMatch ? expMatch[0] : 'Experience not specified';
     }
 
-    const skillElements = card.querySelectorAll('.tags-gt, .tags, [class*="skill"], [class*="tag"], ul.tags li, span.tag, .skill-badge');
+    // Build a clean clone without our injected badge or action buttons for reliable text/skill scraping
+    const cleanCardClone = card.cloneNode(true);
+    cleanCardClone.querySelectorAll('.naukri-ai-badge-container, button, .action-btns').forEach(el => el.remove());
+    const cleanCardText = getRawNodeText(cleanCardClone).trim();
+
+    const skillElements = cleanCardClone.querySelectorAll('.tags-gt, .tags, [class*="skill"], [class*="tag"], ul.tags li, span.tag, .skill-badge');
     const skillsSet = new Set();
     skillElements.forEach(el => {
-      const skill = cleanText(el.innerText);
-      if (skill && skill.length < 50) {
-        skill.split(/[,|•]/).forEach(s => {
+      const rawSkillText = getNodeText(el);
+      if (!rawSkillText) return;
+      // Split BEFORE checking length so full-row skill containers (200+ chars) are not discarded!
+      rawSkillText.split(/[,|•\n]/).forEach(s => {
+        const trimmed = cleanText(s).replace(/^key\s*skills\s*[:\-–]?\s*/i, '');
+        if (trimmed && trimmed.length >= 1 && trimmed.length < 50 && !/^key\s*skills$/i.test(trimmed)) {
+          skillsSet.add(trimmed);
+        }
+      });
+    });
+
+    // Fallback: parse "Key skills" row directly from card text (handles Naukri Hot Vacancy / RMS layout)
+    if (skillsSet.size === 0 && cleanCardText) {
+      const ksMatch = cleanCardText.match(/Key\s*skills\s*[:\t\n]+([\s\S]+?)(?=\n\s*(?:Add comment|Shortlist|Maybe|Reject|Applied on|Contact|Call from app)|$)/i);
+      if (ksMatch && ksMatch[1]) {
+        ksMatch[1].split(/[,|•\n]/).forEach(s => {
           const trimmed = cleanText(s);
-          if (trimmed) skillsSet.add(trimmed);
+          if (trimmed && trimmed.length >= 1 && trimmed.length < 50) {
+            skillsSet.add(trimmed);
+          }
         });
       }
-    });
+    }
 
     let noticePeriod = 'Not specified';
     const noticeEl = card.querySelector(
       '[class*="notice"], [class*="Notice"], .notice-period, [title*="Notice"], [title*="notice"], [data-notice], [class*="availability"], [title*="Availability"]'
     );
     if (noticeEl) {
-      const rawNoticeText = cleanText(noticeEl.innerText);
+      const rawNoticeText = getNodeText(noticeEl);
       const parsedMatch = rawNoticeText.match(/(?:notice\s*period|notice|availability)\s*[:\-–]?\s*(\b\d+\s*(?:days?|months?|mths?)\b|immediate(?:ly)?|serving\s*notice)/i);
       noticePeriod = parsedMatch ? cleanText(parsedMatch[1]) : (rawNoticeText || 'Not specified');
     } else {
-      const strictNoticeMatch = card.innerText.match(/(?:notice\s*period|notice|available\s*(?:to\s*join\s*)?(?:in|within)?|availability)\s*[:\-–]?\s*(\b\d+\s*(?:days?|months?|mths?)\b|immediate(?:ly)?|serving\s*notice)/i);
+      const strictNoticeMatch = getRawNodeText(card).match(/(?:notice\s*period|notice|available\s*(?:to\s*join\s*)?(?:in|within)?|availability)\s*[:\-–]?\s*(\b\d+\s*(?:days?|months?|mths?)\b|immediate(?:ly)?|serving\s*notice)/i);
       if (strictNoticeMatch) {
         noticePeriod = cleanText(strictNoticeMatch[1]);
       } else {
-        const explicitServingMatch = card.innerText.match(/\b(serving\s*notice|immediate\s*joiner|immediate\s*availability)\b/i);
+        const explicitServingMatch = getRawNodeText(card).match(/\b(serving\s*notice|immediate\s*joiner|immediate\s*availability)\b/i);
         if (explicitServingMatch) {
           noticePeriod = cleanText(explicitServingMatch[0]);
         } else {
@@ -214,9 +277,9 @@
         if (cloneBadge) cloneBadge.remove();
       }
       const locEl = card.querySelector('.loc, [class*="loc"], [title*="Location"], li[class*="location"], span[class*="location"]');
-      location = cleanText(locEl ? locEl.innerText : '');
+      location = locEl ? getNodeText(locEl) : '';
       if (!location) {
-        const rawText = cardTextSource.innerText || card.innerText;
+        const rawText = getRawNodeText(cardTextSource);
         const locMatch = rawText.match(/(?:Bengaluru|Bangalore|Hyderabad|Pune|Mumbai|Delhi|Noida|Gurgaon|Chennai|Remote|Hybrid)/i);
         location = locMatch ? locMatch[0] : 'Location not specified';
       }
@@ -229,19 +292,19 @@
     if (!currentCompany) {
       const companyEl = card.querySelector('.org, .company, [class*="company"], [class*="org"], [title*="Company"], [title*="Current Company"], span.company-name, .company-name');
       if (companyEl) {
-        currentCompany = cleanText(companyEl.innerText);
+        currentCompany = getNodeText(companyEl);
       }
       if (!currentCompany) {
         const subTitleEl = card.querySelector('.subTitle, a.subTitle, .designation');
-        const subText = subTitleEl ? subTitleEl.innerText : '';
+        const subText = subTitleEl ? getNodeText(subTitleEl) : '';
         // Strip badge container text before regex search
         const badgeContainer2 = card.querySelector('.naukri-ai-badge-container');
-        let cardRawText = card.innerText;
+        let cardRawText = getRawNodeText(card);
         if (badgeContainer2) {
           const cloneForComp = card.cloneNode(true);
           const clBadge = cloneForComp.querySelector('.naukri-ai-badge-container');
           if (clBadge) clBadge.remove();
-          cardRawText = cloneForComp.innerText;
+          cardRawText = getRawNodeText(cloneForComp);
         }
         const atMatch = (subText + ' ' + cardRawText).match(/(?:at|worked at|current(?:ly)? at|company\s*[:\-–]?)\s*([A-Za-z0-9&.,\- ]+?)(?:\s*(?:\||•|\n|experience|exp|yrs|lac|lakh|\(|$))/i);
         if (atMatch && atMatch[1]) {
@@ -255,14 +318,16 @@
     }
 
     const salaryEl = card.querySelector('.salary, [class*="salary"], [title*="PA"], [class*="ctc"], span[class*="salary"]');
-    let annualSalary = cleanText(salaryEl ? salaryEl.innerText : '');
+    let annualSalary = salaryEl ? getNodeText(salaryEl) : '';
     if (!annualSalary) {
-      const salaryMatch = card.innerText.match(/\b\d+(\.\d+)?\s*(?:-\s*\d+(\.\d+)?)?\s*(?:Lakhs?|Lacs?|Cr|PA|INR|₹)\b/i);
+      const salaryMatch = getRawNodeText(card).match(/\b\d+(\.\d+)?\s*(?:-\s*\d+(\.\d+)?)?\s*(?:Lakhs?|Lacs?|Cr|PA|INR|₹)\b/i);
       annualSalary = salaryMatch ? salaryMatch[0] : 'Not disclosed';
     }
 
-    const snippetEl = card.querySelector('.snippet, [class*="summary"], [class*="desc"], .job-desc, p');
-    const snippet = cleanText(snippetEl ? snippetEl.innerText : card.innerText.slice(0, 300));
+    const snippetEl = cleanCardClone.querySelector('.snippet, [class*="summary"], [class*="desc"], .job-desc');
+    const rawSnippet = snippetEl ? getNodeText(snippetEl) : '';
+    const fullCleanSnippet = cleanText(cleanCardText).slice(0, 1200);
+    const snippet = (rawSnippet && rawSnippet.length >= 120) ? rawSnippet.slice(0, 1200) : fullCleanSnippet;
 
     return {
       candidateId,
@@ -425,7 +490,7 @@
           else noticeClass = 'notice-long';
         }
       }
-      noticePillHtml = `<span class="naukri-ai-notice-pill ${noticeClass}" title="Notice Period from Card: ${parsedNotice}">⏱️ ${noticeDisplay}</span>`;
+      noticePillHtml = `<span class="naukri-ai-notice-pill ${noticeClass}" title="Notice Period from Card: ${parsedNotice}"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg> ${noticeDisplay}</span>`;
     }
 
     // Company & Industry Domain Relevance Pill
@@ -442,6 +507,7 @@
 
     card.classList.add('naukri-ai-card-highlight');
     card.setAttribute('data-ai-rec', recommendation);
+    card.setAttribute('data-ai-theme', themeClass.replace('badge-', ''));
 
     const badge = document.createElement('div');
     badge.className = `naukri-ai-badge-container ${themeClass}`;
@@ -464,12 +530,11 @@
       </div>
     `;
 
-    const targetHeader = card.querySelector('.title, .designation, h2, h3, header') || card.firstChild;
-    if (targetHeader && targetHeader.nextSibling) {
-      targetHeader.parentNode.insertBefore(badge, targetHeader.nextSibling);
-    } else {
-      card.prepend(badge);
+    // Place cleanly inside the card body (at the bottom of the card content, before any trailing footer)
+    if (window.getComputedStyle(card).display === 'flex') {
+      card.style.flexWrap = 'wrap';
     }
+    card.prepend(badge);
   }
 
   function showRankingPopup(evaluations) {
@@ -491,7 +556,7 @@
     let rowsHtml = ranked.map((ev, i) => {
       const score = parseInt(ev.matchPercentage, 10) || 0;
       const card = document.querySelector(`[data-naukri-ai-id="${CSS.escape(ev.candidateId)}"]`);
-      const displayName = (card && card.getAttribute('data-candidate-name')) || ev.candidateId;
+      const displayName = (card && card.getAttribute('data-candidate-name')) || candidateNameMap.get(ev.candidateId) || ev.candidateId;
       const rec = (ev.recommendation || '').toUpperCase();
 
       let scoreBg = '#f1f5f9', scoreColor = '#475569';
@@ -572,22 +637,40 @@
   function renderCardEvaluations(evaluations, targetLocation, targetCompany) {
     if (!evaluations || !Array.isArray(evaluations)) return 0;
 
-    let injectedCount = 0;
     evaluations.forEach(ev => {
-      if (!ev || !ev.candidateId) return;
-      const card = document.querySelector(`[data-naukri-ai-id="${CSS.escape(ev.candidateId)}"]`);
-      if (card) {
-        injectCardBadge(card, ev, targetLocation, targetCompany);
-        injectedCount++;
+      if (ev && ev.candidateId) {
+        evaluatedCache.set(ev.candidateId, ev);
       }
     });
 
-    // Show ranking popup after all badges are injected
-    if (injectedCount > 0) {
-      showRankingPopup(evaluations);
+    const injectedCount = reattachCachedBadges(targetLocation, targetCompany);
+
+    if (evaluatedCache.size > 0) {
+      showRankingPopup(Array.from(evaluatedCache.values()));
     }
 
     return injectedCount;
+  }
+
+  function reattachCachedBadges(targetLocation, targetCompany) {
+    if (evaluatedCache.size === 0 || isCandidateProfilePage()) return 0;
+    const cards = getCandidateCardElements();
+    let count = 0;
+    cards.forEach((card, idx) => {
+      let cid = card.getAttribute('data-naukri-ai-id');
+      if (!cid) {
+        const scraped = extractCandidateCardData(card, idx);
+        cid = scraped.candidateId;
+      }
+      const ev = evaluatedCache.get(cid);
+      if (ev) {
+        if (!card.querySelector('.naukri-ai-badge-container')) {
+          injectCardBadge(card, ev, targetLocation || cachedTargetLocation, targetCompany || cachedTargetCompany);
+        }
+        count++;
+      }
+    });
+    return count;
   }
 
   // ==========================================
@@ -1703,6 +1786,10 @@
         });
         cachedTargetLocation = p.targetLocation || '';
         cachedTargetCompany = p.targetCompany || '';
+        evaluatedCache.clear();
+        candidateNameMap.clear();
+        document.querySelectorAll('[data-ai-rec]').forEach(el => el.removeAttribute('data-ai-rec'));
+        document.querySelectorAll('.naukri-ai-badge-container').forEach(el => el.remove());
 
         if (typeof pickerEl._onProfileSelect === 'function') {
           pickerEl._onProfileSelect(p);
@@ -1836,16 +1923,8 @@
     }, 3800);
   }
 
-  async function runSearchPageEvaluation() {
-    const evalBtn = document.getElementById('cAnbIdatePageEvalBtn');
+  async function loadActiveProfileAndSettings() {
     const pickerEl = document.getElementById('cAnbIdatePageProfileSelect');
-
-    const cardElements = getCandidateCardElements();
-    if (cardElements.length === 0) {
-      showToastNotification('No candidate cards found on this page.', 'warn');
-      return;
-    }
-
     const storageData = await new Promise(r => chrome.storage.local.get([
       'naukri_profiles',
       'naukri_active_profile_id',
@@ -1879,12 +1958,137 @@
 
     const rawJd = (activeProfile.jobDescription || '').trim();
     if (!rawJd) {
-      showToastNotification('Please configure Requirements in the cAnbIdate extension first.', 'warn');
-      return;
+      throw new Error('Please configure Requirements in the cAnbIdate extension first.');
     }
+
+    const mandatorySkills = (typeof activeProfile.mandatorySkills === 'string'
+      ? activeProfile.mandatorySkills.split(',')
+      : (activeProfile.mandatorySkills || [])).map(s => s.trim()).filter(Boolean);
+
+    const preferredSkills = (typeof activeProfile.preferredSkills === 'string'
+      ? activeProfile.preferredSkills.split(',')
+      : (activeProfile.preferredSkills || [])).map(s => s.trim()).filter(Boolean);
 
     const apiUrl = (storageData.naukri_api_url || 'http://localhost:5000').replace(/\/+$/, '');
     const apiKey = storageData.naukri_gemini_api_key || '';
+    const headers = {};
+    if (apiKey) headers['X-Gemini-Api-Key'] = apiKey;
+
+    const jdPayload = {
+      title: activeProfile.jobTitle || 'Role',
+      location: activeProfile.targetLocation || '',
+      targetCompany: activeProfile.targetCompany || '',
+      rawText: activeProfile.jobDescription,
+      mandatorySkills,
+      preferredSkills,
+      maxNoticePeriodDays: parseInt(activeProfile.maxNoticePeriod, 10) || 0
+    };
+
+    return { activeProfile, apiUrl, headers, jdPayload };
+  }
+
+  function setBarProgress(state, percent = 0) {
+    const track = document.getElementById('cAnbIdateBarProgressTrack');
+    const fill = document.getElementById('cAnbIdateBarProgressFill');
+    if (!track || !fill) return;
+
+    clearTimeout(track._hideTimer);
+    track.classList.remove('is-done', 'is-error');
+
+    if (state === 'idle') {
+      track.classList.remove('is-active');
+      fill.style.width = '0%';
+      return;
+    }
+
+    track.classList.add('is-active');
+    if (state === 'loading') {
+      fill.style.width = Math.max(6, Math.min(100, percent)) + '%';
+    } else if (state === 'done') {
+      track.classList.add('is-done');
+      fill.style.width = '100%';
+      track._hideTimer = setTimeout(() => {
+        track.classList.remove('is-active', 'is-done');
+        fill.style.width = '0%';
+      }, 900);
+    } else if (state === 'error') {
+      track.classList.add('is-error');
+      // Freeze at current width and hide shortly after
+      track._hideTimer = setTimeout(() => {
+        track.classList.remove('is-active', 'is-error');
+        fill.style.width = '0%';
+      }, 1800);
+    }
+  }
+
+  async function runParallelCandidateBatches(candidates, jdPayload, headers, apiUrl, onBatchComplete) {
+    const BATCH_SIZE = 15;
+    const MAX_CONCURRENCY = 3;
+    const chunks = [];
+    for (let i = 0; i < candidates.length; i += BATCH_SIZE) {
+      chunks.push(candidates.slice(i, i + BATCH_SIZE));
+    }
+
+    const allEvals = [];
+    let nextIdx = 0;
+    let completed = 0;
+    let aborted = false;
+    let firstError = null;
+
+    async function worker() {
+      while (!aborted && nextIdx < chunks.length) {
+        const myIdx = nextIdx++;
+        const chunk = chunks[myIdx];
+        try {
+          const responseData = await callApiThroughExtension(`${apiUrl}/api/evaluate`, {
+            jobDescription: jdPayload,
+            candidates: chunk
+          }, headers);
+          if (aborted) return;
+          const chunkEvals = responseData.evaluations || responseData;
+          if (!Array.isArray(chunkEvals)) {
+            throw new Error('API returned invalid evaluations format.');
+          }
+          allEvals.push(...chunkEvals);
+          completed++;
+          if (onBatchComplete) onBatchComplete(completed, chunks.length, allEvals.length);
+        } catch (err) {
+          if (!aborted) {
+            aborted = true;
+            firstError = err;
+          }
+          return;
+        }
+      }
+    }
+
+    const workers = Array.from({ length: Math.min(MAX_CONCURRENCY, chunks.length) }, () => worker());
+    await Promise.all(workers);
+
+    if (firstError) {
+      firstError.partialEvaluations = allEvals;
+      throw firstError;
+    }
+
+    return allEvals;
+  }
+
+  async function runSearchPageEvaluation() {
+    const evalBtn = document.getElementById('cAnbIdatePageEvalBtn');
+    const cardElements = getCandidateCardElements();
+    if (cardElements.length === 0) {
+      showToastNotification('No candidate cards found on this page.', 'warn');
+      return;
+    }
+
+    let config;
+    try {
+      config = await loadActiveProfileAndSettings();
+    } catch (cfgErr) {
+      showToastNotification(cfgErr.message, 'warn');
+      return;
+    }
+    const { activeProfile, apiUrl, headers, jdPayload } = config;
 
     if (evalBtn) {
       evalBtn.disabled = true;
@@ -1896,66 +2100,65 @@
       if (label) label.textContent = 'Evaluating...';
     }
 
+    setBarProgress('loading', 8);
+
     try {
       const scrapeRes = scrapeAllCandidateCards();
       if (!scrapeRes.candidates || scrapeRes.candidates.length === 0) {
+        setBarProgress('idle');
         showToastNotification('No candidate cards found to evaluate.', 'warn');
         return;
       }
 
-      showToastNotification(`Analyzing ${scrapeRes.candidates.length} cards with "${activeProfile.name || 'Profile'}"...`, 'info');
+      const unEvaluated = scrapeRes.candidates.filter(c => !evaluatedCache.has(c.candidateId));
+      const targetCandidates = (unEvaluated.length > 0 && unEvaluated.length < scrapeRes.candidates.length)
+        ? unEvaluated
+        : scrapeRes.candidates;
 
-      const mandatorySkills = (typeof activeProfile.mandatorySkills === 'string'
-        ? activeProfile.mandatorySkills.split(',')
-        : (activeProfile.mandatorySkills || []))
-        .map(s => s.trim())
-        .filter(Boolean);
-
-      const preferredSkills = (typeof activeProfile.preferredSkills === 'string'
-        ? activeProfile.preferredSkills.split(',')
-        : (activeProfile.preferredSkills || []))
-        .map(s => s.trim())
-        .filter(Boolean);
-
-      const requestPayload = {
-        jobDescription: {
-          title: activeProfile.jobTitle || 'Role',
-          location: activeProfile.targetLocation || '',
-          targetCompany: activeProfile.targetCompany || '',
-          rawText: activeProfile.jobDescription,
-          mandatorySkills: mandatorySkills,
-          preferredSkills: preferredSkills,
-          maxNoticePeriodDays: parseInt(activeProfile.maxNoticePeriod, 10) || 0
-        },
-        candidates: scrapeRes.candidates
-      };
-
-      const headers = {};
-      if (apiKey) headers['X-Gemini-Api-Key'] = apiKey;
-
-      const responseData = await callApiThroughExtension(`${apiUrl}/api/evaluate`, requestPayload, headers);
-      const evaluations = responseData.evaluations || responseData;
-
-      if (!Array.isArray(evaluations)) {
-        throw new Error('API returned invalid evaluations format.');
-      }
+      const evaluations = await runParallelCandidateBatches(
+        targetCandidates,
+        jdPayload,
+        headers,
+        apiUrl,
+        (done, total) => {
+          const pct = Math.round((done / total) * 100);
+          setBarProgress('loading', pct);
+        }
+      );
 
       cachedTargetLocation = activeProfile.targetLocation || '';
       cachedTargetCompany = activeProfile.targetCompany || '';
 
-      const injected = renderCardEvaluations(evaluations, activeProfile.targetLocation, activeProfile.targetCompany);
-      showToastNotification(`Evaluated ${injected} candidate cards!`, 'success');
+      renderCardEvaluations(evaluations, activeProfile.targetLocation, activeProfile.targetCompany);
+      setBarProgress('done', 100);
+      showToastNotification(`Evaluated ${evaluations.length} cards (${evaluatedCache.size} total ranked)!`, 'success');
 
       if (evalBtn) {
         const label = evalBtn.querySelector('.canbidate-page-btn-text');
-        if (label) label.textContent = `✓ Evaluated (${injected})`;
+        if (label) label.textContent = `✓ Evaluated (${evaluatedCache.size})`;
         setTimeout(() => {
           if (label) label.textContent = 'Evaluate';
         }, 3500);
       }
     } catch (err) {
       console.error('[cAnbIdate Search Page Evaluation Error]', err);
-      showToastNotification(`Evaluation error: ${err.message || 'API request failed'}`, 'error');
+      setBarProgress('error');
+
+      // If some batches completed before the error, still render those partial results cleanly
+      if (err && Array.isArray(err.partialEvaluations) && err.partialEvaluations.length > 0) {
+        cachedTargetLocation = activeProfile.targetLocation || '';
+        cachedTargetCompany = activeProfile.targetCompany || '';
+        renderCardEvaluations(err.partialEvaluations, activeProfile.targetLocation, activeProfile.targetCompany);
+      }
+
+      const msg = (err && err.message) || 'API request failed';
+      const isHighDemand = /429|503|high demand|overload|rate|quota|resource_exhausted/i.test(msg);
+      showToastNotification(
+        isHighDemand
+          ? 'High demand / rate limit reached — stopped evaluation. Please try again shortly.'
+          : `Evaluation stopped: ${msg}`,
+        'error'
+      );
     } finally {
       if (evalBtn) {
         evalBtn.disabled = false;
@@ -1996,7 +2199,7 @@
       </div>
       <div id="cAnbIdatePageProfileSelect"></div>
       <span id="cAnbIdatePageCardCount" class="canbidate-page-count-pill" title="Candidate cards detected on this page">${cards.length} cards</span>
-      <button id="cAnbIdatePageEvalBtn" class="canbidate-page-eval-btn" type="button" title="Evaluate search page cards with selected profile">
+      <button id="cAnbIdatePageEvalBtn" class="canbidate-page-eval-btn" type="button" title="Evaluate currently visible cards">
         <span class="canbidate-page-spinner hidden"></span>
         ${SVG_SPARKLE}
         <span class="canbidate-page-btn-text">Evaluate</span>
@@ -2173,6 +2376,7 @@
       const cards = getCandidateCardElements();
       if (cards.length > 0) {
         injectSearchPageControlBar();
+        reattachCachedBadges();
       } else {
         const existingBar = document.getElementById('cAnbIdatePageBar');
         if (existingBar) existingBar.remove();
